@@ -79,7 +79,7 @@ export class TauriClient implements CloudboxClient {
     cmd<TrashEntryDto[]>("trash_list", {
       taskId: filter.taskId ?? null,
       side: filter.side || null,
-      state: filter.state || null,
+      stateFilter: filter.state || null,
     });
   trashRestore = (id: string, onConflict: RestoreConflict) =>
     cmd<RestoreResultDto>("trash_restore", { id, input: { onConflict } });
