@@ -70,7 +70,8 @@ docs/                    # 设计文档
 | 服务器端移动（回收站） | ✅ MOVE | ✅ RNFR/RNTO | ✅ rename |
 | mtime 精度 | 1s | 1s（MLSD；LIST 回退为分钟） | 1s |
 
-- 所有协议实现必须通过 `cloudbox-proto::conformance` 契约测试；SFTP 主机指纹默认 `strict`；WebDAV 默认 rustls 校验 TLS；FTP 默认被动模式 + UTF-8。
+- 所有协议实现必须通过 `cloudbox-proto::conformance` 契约测试（真实服务可用 `tests/live_webdav.rs` 等 `#[ignore]` 用例 + 环境变量凭据验证）；SFTP 主机指纹默认 `strict`；WebDAV 默认 rustls 校验 TLS；FTP 默认被动模式 + UTF-8。
+- WebDAV 兼容性（v0.1.1 实测）：`MOVE` 的 `Destination` 先发绝对 URI，400/502 时回退带部署前缀的绝对路径；解析 PROPFIND `href` 时剥离 `base_url` 路径前缀；`delete_file`/`delete_dir` 先校验类型、`delete_dir` 先确认空目录（网关 DELETE 集合可能递归删除）。详见 `docs/05-协议适配层.md` §8。
 - `FakeRemoteFs`（内存）用于核心集成测试，不依赖网络与真实时钟（注入时钟）。
 
 ## Linux 运行布局与打包（硬性）

@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "cloudbox-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "async-trait",
@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "cloudbox-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cloudbox-core",
  "serde",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "cloudbox-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-std",
  "async-trait",

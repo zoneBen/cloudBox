@@ -878,6 +878,15 @@ impl RunCtx {
                     {
                         let mut g = st.shared.lock().unwrap();
                         g.offset = st.offset;
+                        let now = st.engine.clock.now_ms();
+                        if now - g.last_db >= 500 || st.offset >= st.total {
+                            g.last_db = now;
+                            let _ = st.engine.store.update_action_progress(
+                                st.action_id,
+                                st.offset,
+                                now,
+                            );
+                        }
                     }
                     st.engine.events.publish(Event::ActionProgress {
                         task_id: st.task_id.clone(),
@@ -1363,6 +1372,8 @@ struct StreamShared {
     paused: bool,
     cancelled: bool,
     failed: Option<CoreError>,
+    /// 上次把流式进度落库的时间（毫秒），500ms 节流
+    last_db: i64,
 }
 
 struct StreamState {

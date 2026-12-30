@@ -66,6 +66,10 @@ pub struct WebDavFs {
     config: WebDavConfig,
     auth_header: Option<HeaderValue>,
     caps: Capabilities,
+    /// base_url 的路径前缀（百分号编码形式，无尾斜杠；根为 ""），如 `/dav`
+    base_path_enc: String,
+    /// 同上，解码后的形式，用于剥离服务器返回 href 中的部署前缀
+    base_path_dec: String,
 }
 
 impl WebDavFs {
@@ -108,10 +112,13 @@ impl WebDavFs {
             WebDavAuth::Digest => unreachable!("已在前面拒绝"),
         };
 
+        let (base_path_enc, base_path_dec) = extract_base_path(&config.base_url);
         Ok(Self {
             client,
             config,
             auth_header,
+            base_path_enc,
+            base_path_dec,
             caps: Capabilities {
                 upload_resume: UploadResume::None,
                 download_resume: true,
@@ -127,6 +134,57 @@ impl WebDavFs {
     fn url(&self, path: &RemotePath) -> String {
         let base = self.config.base_url.trim_end_matches('/');
         format!("{base}{}", path.encoded())
+    }
+
+    /// 含部署前缀的绝对路径形式（用于回退的 `Destination` 头）。
+    fn destination_path(&self, path: &RemotePath) -> String {
+        format!("{}{}", self.base_path_enc, path.encoded())
+    }
+
+    /// MOVE 请求：优先发送 RFC 4918 推荐绝对 URI 形式的 `Destination`；
+    /// 部分 WebDAV 网关（如 nginx + 对象存储代理）会对绝对 URI 返回 400/502，
+    /// 此时按绝对路径形式（`/dav/...`）再试一次。
+    async fn move_item(
+        &self,
+        from: &RemotePath,
+        to: &RemotePath,
+        overwrite: bool,
+    ) -> ProtoResult<()> {
+        let ov = if overwrite { "T" } else { "F" };
+        let send = |dest: String| {
+            let req = self
+                .client
+                .request(
+                    Method::from_bytes(b"MOVE").expect("MOVE 合法"),
+                    self.url(from),
+                )
+                .header("Destination", dest)
+                .header("Overwrite", ov);
+            self.apply_auth(req).send()
+        };
+        let resp = send(self.url(to)).await.map_err(map_reqwest_err)?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        if matches!(status.as_u16(), 400 | 502) {
+            let path_dest = self.destination_path(to);
+            if path_dest != self.url(to) {
+                let resp2 = send(path_dest).await.map_err(map_reqwest_err)?;
+                let st2 = resp2.status();
+                if st2.is_success() {
+                    return Ok(());
+                }
+                if st2 == StatusCode::PRECONDITION_FAILED {
+                    return Err(ProtoError::AlreadyExists(to.to_string()));
+                }
+                return Err(map_status(st2, "MOVE"));
+            }
+        }
+        if status == StatusCode::PRECONDITION_FAILED {
+            return Err(ProtoError::AlreadyExists(to.to_string()));
+        }
+        Err(map_status(status, "MOVE"))
     }
 
     fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -159,15 +217,31 @@ impl WebDavFs {
     }
 }
 
+fn reqwest_err_chain(e: &reqwest::Error) -> String {
+    let mut msg = e.to_string();
+    let mut src = std::error::Error::source(e);
+    while let Some(s) = src {
+        msg.push_str(": ");
+        msg.push_str(&s.to_string());
+        src = s.source();
+    }
+    msg
+}
+
 fn map_reqwest_err(e: reqwest::Error) -> ProtoError {
+    let text = reqwest_err_chain(&e);
     if e.is_timeout() {
-        ProtoError::Transient(format!("请求超时: {e}"))
+        ProtoError::Transient(format!("请求超时: {text}"))
     } else if e.is_connect() {
-        ProtoError::Transient(format!("连接失败: {e}"))
-    } else if e.is_body() || e.is_decode() {
-        ProtoError::Transient(format!("传输中断: {e}"))
+        ProtoError::Transient(format!("连接失败: {text}"))
+    } else if e.is_redirect() {
+        ProtoError::Protocol(format!("重定向错误: {text}"))
+    } else if e.is_builder() {
+        ProtoError::Protocol(format!("请求构建错误: {text}"))
+    } else if e.is_body() || e.is_decode() || e.is_request() {
+        ProtoError::Transient(format!("传输中断: {text}"))
     } else {
-        ProtoError::Protocol(format!("HTTP 请求错误: {e}"))
+        ProtoError::Protocol(format!("HTTP 请求错误: {text}"))
     }
 }
 
@@ -210,8 +284,47 @@ fn parse_http_date_ms(v: &str) -> Option<i64> {
         .map(|d| d.as_millis() as i64)
 }
 
-/// 解析 PROPFIND 207 响应。返回条目（含被请求目录自身，由调用方过滤）。
+/// 从 base_url 提取部署路径前缀：`(编码形式, 解码形式)`，根路径返回空串。
+fn extract_base_path(base_url: &str) -> (String, String) {
+    let after = match base_url.find("://") {
+        Some(i) => &base_url[i + 3..],
+        None => base_url,
+    };
+    let path = match after.find('/') {
+        Some(j) => &after[j..],
+        None => "",
+    };
+    let enc = path.trim_end_matches('/').to_string();
+    let dec = percent_encoding::percent_decode_str(&enc)
+        .decode_utf8_lossy()
+        .to_string();
+    (enc, dec)
+}
+
+/// 剥离 href 中的部署前缀（账户根路径已包含在 base_url 内，内部路径均相对账户根）。
+fn strip_base_path(path: RemotePath, base_path: &str) -> RemotePath {
+    if base_path.is_empty() || base_path == "/" {
+        return path;
+    }
+    let s = path.as_str();
+    if s == base_path {
+        return RemotePath::root();
+    }
+    let prefix = format!("{base_path}/");
+    if let Some(rest) = s.strip_prefix(&prefix) {
+        if let Ok(p) = RemotePath::new(rest) {
+            return p;
+        }
+    }
+    path
+}
+
+/// 解析 PROPFIND 207 响应（href 视为账户根内路径，不剥离前缀）。
 pub fn parse_multistatus(xml: &str) -> ProtoResult<Vec<RemoteMeta>> {
+    parse_multistatus_base(xml, "")
+}
+
+fn parse_multistatus_base(xml: &str, base_path: &str) -> ProtoResult<Vec<RemoteMeta>> {
     let mut reader = Reader::from_reader(xml.as_bytes());
     reader.config_mut().trim_text(true);
 
@@ -295,7 +408,7 @@ pub fn parse_multistatus(xml: &str) -> ProtoResult<Vec<RemoteMeta>> {
                     }
                     "response" => {
                         if in_response && !cur.href.is_empty() {
-                            if let Some(meta) = dav_props_to_meta(&cur)? {
+                            if let Some(meta) = dav_props_to_meta(&cur, base_path)? {
                                 out.push(meta);
                             }
                         }
@@ -316,10 +429,11 @@ pub fn parse_multistatus(xml: &str) -> ProtoResult<Vec<RemoteMeta>> {
     Ok(out)
 }
 
-fn dav_props_to_meta(p: &DavProps) -> ProtoResult<Option<RemoteMeta>> {
+fn dav_props_to_meta(p: &DavProps, base_path: &str) -> ProtoResult<Option<RemoteMeta>> {
     let Some(path) = href_to_remote_path(&p.href)? else {
         return Ok(None);
     };
+    let path = strip_base_path(path, base_path);
     // 集合通常带尾部 `/`：视为目录
     let kind = if p.is_collection {
         EntryKind::Dir
@@ -454,7 +568,7 @@ impl RemoteFs for WebDavFs {
             return Err(map_status(status, "stat"));
         }
         let text = resp.text().await.map_err(map_reqwest_err)?;
-        let metas = parse_multistatus(&text)?;
+        let metas = parse_multistatus_base(&text, &self.base_path_dec)?;
         // 有些服务器对目录返回带尾斜杠的 href，已归一化为同路径
         Ok(metas.into_iter().find(|m| &m.path == path))
     }
@@ -466,7 +580,7 @@ impl RemoteFs for WebDavFs {
             return Err(map_status(status, "list"));
         }
         let text = resp.text().await.map_err(map_reqwest_err)?;
-        let metas = parse_multistatus(&text)?;
+        let metas = parse_multistatus_base(&text, &self.base_path_dec)?;
         Ok(metas.into_iter().filter(|m| &m.path != path).collect())
     }
 
@@ -593,47 +707,45 @@ impl RemoteFs for WebDavFs {
         dest: &RemotePath,
         _total_size: u64,
     ) -> ProtoResult<()> {
-        let req = self
-            .client
-            .request(
-                Method::from_bytes(b"MOVE").expect("MOVE 合法"),
-                self.url(tmp),
-            )
-            .header("Destination", self.url(dest))
-            .header("Overwrite", "T");
-        let resp = self.apply_auth(req).send().await.map_err(map_reqwest_err)?;
-        let status = resp.status();
-        if status.is_success() {
-            Ok(())
-        } else {
-            Err(map_status(status, "MOVE"))
-        }
+        self.move_item(tmp, dest, true).await
     }
 
     async fn rename(&self, from: &RemotePath, to: &RemotePath, overwrite: bool) -> ProtoResult<()> {
         if !overwrite && self.stat(to).await?.is_some() {
             return Err(ProtoError::AlreadyExists(to.to_string()));
         }
-        let req = self
-            .client
-            .request(
-                Method::from_bytes(b"MOVE").expect("MOVE 合法"),
-                self.url(from),
-            )
-            .header("Destination", self.url(to))
-            .header("Overwrite", if overwrite { "T" } else { "F" });
-        let resp = self.apply_auth(req).send().await.map_err(map_reqwest_err)?;
-        let status = resp.status();
-        if status.is_success() {
-            Ok(())
-        } else if status == StatusCode::PRECONDITION_FAILED {
-            Err(ProtoError::AlreadyExists(to.to_string()))
-        } else {
-            Err(map_status(status, "MOVE"))
-        }
+        self.move_item(from, to, overwrite).await
     }
 
     async fn delete_file(&self, path: &RemotePath) -> ProtoResult<()> {
+        match self.stat(path).await? {
+            None => return Err(ProtoError::NotFound(path.to_string())),
+            Some(m) if m.is_dir() => return Err(ProtoError::IsADirectory(path.to_string())),
+            Some(_) => {}
+        }
+        self.raw_delete(path).await
+    }
+
+    async fn delete_dir(&self, path: &RemotePath) -> ProtoResult<()> {
+        if path.is_root() {
+            return Err(ProtoError::Protocol("不能删除根目录".into()));
+        }
+        match self.stat(path).await? {
+            None => return Err(ProtoError::NotFound(path.to_string())),
+            Some(m) if !m.is_dir() => return Err(ProtoError::NotADirectory(path.to_string())),
+            Some(_) => {}
+        }
+        // WebDAV 的 DELETE 对集合是递归删除；按 trait 契约这里只允许删除空目录，避免误删整棵子树
+        let children = self.list(path).await?;
+        if !children.is_empty() {
+            return Err(ProtoError::Protocol(format!("目录非空: {path}")));
+        }
+        self.raw_delete(path).await
+    }
+}
+
+impl WebDavFs {
+    async fn raw_delete(&self, path: &RemotePath) -> ProtoResult<()> {
         let req = self.client.delete(self.url(path));
         let resp = self.apply_auth(req).send().await.map_err(map_reqwest_err)?;
         let status = resp.status();
@@ -642,10 +754,6 @@ impl RemoteFs for WebDavFs {
         } else {
             Err(map_status(status, "DELETE"))
         }
-    }
-
-    async fn delete_dir(&self, path: &RemotePath) -> ProtoResult<()> {
-        self.delete_file(path).await
     }
 }
 
@@ -730,6 +838,49 @@ mod tests {
             // take 9 -> abcdefghi, skip 3 -> defghi
             assert_eq!(out, b"defghi");
         });
+    }
+
+    #[test]
+    fn base_path_extraction_and_stripping() {
+        assert_eq!(
+            extract_base_path("http://f.mrcong.cn:300/dav"),
+            ("/dav".to_string(), "/dav".to_string())
+        );
+        assert_eq!(
+            extract_base_path("https://example.com"),
+            ("".to_string(), "".to_string())
+        );
+        assert_eq!(
+            extract_base_path("https://example.com/"),
+            ("".to_string(), "".to_string())
+        );
+        assert_eq!(
+            extract_base_path("https://example.com/my%20dav/root/"),
+            ("/my%20dav/root".to_string(), "/my dav/root".to_string())
+        );
+        let p = RemotePath::new("/dav").unwrap();
+        assert_eq!(strip_base_path(p, "/dav").as_str(), "/");
+        let p = RemotePath::new("/dav/tmp/a.txt").unwrap();
+        assert_eq!(strip_base_path(p, "/dav").as_str(), "/tmp/a.txt");
+        // 仅有相似前缀不算命中
+        let p = RemotePath::new("/davx/a.txt").unwrap();
+        assert_eq!(strip_base_path(p, "/dav").as_str(), "/davx/a.txt");
+        let p = RemotePath::new("/tmp/a.txt").unwrap();
+        assert_eq!(strip_base_path(p, "").as_str(), "/tmp/a.txt");
+    }
+
+    #[test]
+    fn parse_multistatus_strips_deployment_prefix() {
+        let xml = r#"<D:multistatus xmlns:D="DAV:">
+          <D:response><D:href>/dav/tmp/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+          <D:response><D:href>/dav/tmp/key.txt</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>8</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>
+        </D:multistatus>"#;
+        let metas = parse_multistatus_base(xml, "/dav").unwrap();
+        assert_eq!(metas.len(), 2);
+        assert_eq!(metas[0].path.as_str(), "/tmp");
+        assert_eq!(metas[0].kind, EntryKind::Dir);
+        assert_eq!(metas[1].path.as_str(), "/tmp/key.txt");
+        assert_eq!(metas[1].size, 8);
     }
 
     #[test]
