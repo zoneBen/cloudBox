@@ -13,7 +13,9 @@ use crate::error::{CoreError, Result};
 use crate::store::Store;
 
 pub const ENV_MASTER_KEY: &str = "CLOUDBOX_MASTER_KEY";
+#[cfg_attr(not(windows), allow(dead_code))]
 const KEYRING_SERVICE: &str = "cloudbox";
+#[cfg_attr(not(windows), allow(dead_code))]
 const KEYRING_USER: &str = "master-key";
 
 pub fn account_password_ref(account_id: &str) -> String {
