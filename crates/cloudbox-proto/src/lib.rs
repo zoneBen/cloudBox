@@ -8,6 +8,7 @@ pub mod fake;
 pub mod ftp;
 pub mod model;
 pub mod paths;
+pub mod sftp;
 pub mod traits;
 pub mod webdav;
 

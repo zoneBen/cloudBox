@@ -11,12 +11,12 @@ exclude = ["apps/desktop/src-tauri"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/mrcong/cloudBox"
 
 [workspace.dependencies]
 cloudbox-proto = { path = "crates/cloudbox-proto" }
 cloudbox-core = { path = "crates/cloudbox-core" }
 
+aes-gcm = "0.10"
 async-std = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
@@ -25,14 +25,19 @@ bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 futures = "0.3"
+filetime = "0.2"
 futures-rustls = "0.26"
 globset = "0.4"
 hex = "0.4"
 httpdate = "1"
+iana-time-zone = "0.1"
 percent-encoding = "2"
+rand = "0.8"
 quick-xml = "0.38"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
+russh = "0.67"
+russh-sftp = "4"
 rustls = "0.23"
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 serde = { version = "1", features = ["derive"] }

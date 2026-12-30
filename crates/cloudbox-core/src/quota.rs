@@ -1,0 +1,466 @@
+//! 流量配额：全局 / 账户 / 任务三维度每日额度，预扣-回滚记账，日切计算。
+
+use std::str::FromStr;
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono_tz::Tz;
+use serde_json::{json, Value};
+
+use crate::clock::Clock;
+use crate::domain::{
+    AdjustmentInput, DailyUsage, Direction, QuotaAdjustment, QuotaScope, QuotaScopeStatus,
+    QuotaStatus,
+};
+use crate::error::{codes, CoreError, Result};
+use crate::store::quota::ReserveResult;
+use crate::store::Store;
+
+#[derive(Debug, Clone)]
+pub struct QuotaExhausted {
+    pub scope_type: QuotaScope,
+    pub scope_id: String,
+    pub day_key: String,
+}
+
+impl QuotaExhausted {
+    pub fn to_value(&self) -> Value {
+        json!({
+            "scope_type": self.scope_type.as_str(),
+            "scope_id": self.scope_id,
+            "day_key": self.day_key,
+        })
+    }
+
+    pub fn to_error(&self) -> CoreError {
+        self.clone().into()
+    }
+}
+
+/// 一次成功预扣的凭据：回滚时必须使用同一个 `day_key`。
+#[derive(Debug, Clone)]
+pub struct Reservation {
+    pub day_key: String,
+    pub allowed: u64,
+}
+
+#[derive(Clone)]
+pub struct QuotaManager {
+    store: Arc<Store>,
+    clock: Arc<dyn Clock>,
+    tz: Tz,
+    tz_name: String,
+    reset_hour: u32,
+}
+
+/// 解析时区名（空/非法时使用系统时区，再退回 UTC）。
+pub fn resolve_tz(name: &str) -> (Tz, String) {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        if let Ok(tz) = Tz::from_str(trimmed) {
+            return (tz, trimmed.to_string());
+        }
+    }
+    if let Ok(sys) = iana_time_zone::get_timezone() {
+        if let Ok(tz) = Tz::from_str(&sys) {
+            return (tz, sys);
+        }
+    }
+    (Tz::UTC, "UTC".to_string())
+}
+
+impl QuotaManager {
+    pub fn new(store: Arc<Store>, clock: Arc<dyn Clock>, tz_name: &str, reset_hour: u32) -> Self {
+        let (tz, effective_name) = resolve_tz(tz_name);
+        Self {
+            store,
+            clock,
+            tz,
+            tz_name: effective_name,
+            reset_hour: reset_hour.min(23),
+        }
+    }
+
+    pub fn tz(&self) -> Tz {
+        self.tz
+    }
+
+    pub fn tz_name(&self) -> &str {
+        &self.tz_name
+    }
+
+    pub fn reset_hour(&self) -> u32 {
+        self.reset_hour
+    }
+
+    /// `day_key = (now(tz) - reset_hour 小时) 的 YYYY-MM-DD`。
+    pub fn day_key_at(&self, now_ms: i64) -> String {
+        let utc = DateTime::<Utc>::from_timestamp_millis(now_ms).unwrap_or_default();
+        let local = utc.with_timezone(&self.tz) - Duration::hours(self.reset_hour as i64);
+        local.format("%Y-%m-%d").to_string()
+    }
+
+    pub fn day_key(&self) -> String {
+        self.day_key_at(self.clock.now_ms())
+    }
+
+    pub fn scopes_for(task_id: &str, account_id: &str) -> Vec<(QuotaScope, String)> {
+        vec![
+            (QuotaScope::Global, String::new()),
+            (QuotaScope::Account, account_id.to_string()),
+            (QuotaScope::Task, task_id.to_string()),
+        ]
+    }
+
+    /// 预扣：成功返回本次允许的字节数（可小于 `want`）；额度耗尽返回 `QUOTA_EXHAUSTED`。
+    pub fn reserve(
+        &self,
+        task_id: &str,
+        account_id: &str,
+        direction: Direction,
+        want: u64,
+    ) -> Result<Reservation> {
+        let day_key = self.day_key();
+        let scopes = Self::scopes_for(task_id, account_id);
+        match self.store.try_reserve(&day_key, &scopes, direction, want)? {
+            ReserveResult::Allowed(allowed) => Ok(Reservation { day_key, allowed }),
+            ReserveResult::Exhausted {
+                scope_type,
+                scope_id,
+            } => Err(QuotaExhausted {
+                scope_type,
+                scope_id,
+                day_key,
+            }
+            .into()),
+        }
+    }
+
+    pub fn is_exhausted(err: &CoreError) -> bool {
+        err.is(codes::QUOTA_EXHAUSTED)
+    }
+
+    /// 回滚未消耗的预扣字节。
+    pub fn rollback(
+        &self,
+        task_id: &str,
+        account_id: &str,
+        direction: Direction,
+        reservation: &Reservation,
+        n: u64,
+    ) -> Result<()> {
+        let scopes = Self::scopes_for(task_id, account_id);
+        self.store
+            .rollback_usage(&reservation.day_key, &scopes, direction, n)
+    }
+
+    pub fn status(&self) -> Result<QuotaStatus> {
+        let day_key = self.day_key();
+        let limits = self.store.list_quota_limits()?;
+        let mut scopes = Vec::new();
+        for limit in limits.into_iter().filter(|l| l.enabled) {
+            let (up, down) =
+                self.store
+                    .quota_scope_usage(&day_key, limit.scope_type, &limit.scope_id)?;
+            let adjusted =
+                self.store
+                    .quota_adjustments_sum(&day_key, limit.scope_type, &limit.scope_id)?;
+            let effective = (limit.daily_limit_bytes as i64 + adjusted).max(0) as u64;
+            let used = up + down;
+            let remaining = effective.saturating_sub(used);
+            scopes.push(QuotaScopeStatus {
+                scope_type: limit.scope_type,
+                scope_id: limit.scope_id,
+                limit: limit.daily_limit_bytes,
+                adjusted,
+                used_upload: up,
+                used_download: down,
+                used,
+                remaining,
+            });
+        }
+        scopes.sort_by_key(|s| {
+            (
+                match s.scope_type {
+                    QuotaScope::Global => 0,
+                    QuotaScope::Account => 1,
+                    QuotaScope::Task => 2,
+                },
+                s.scope_id.clone(),
+            )
+        });
+        Ok(QuotaStatus {
+            day_key,
+            tz: self.tz_name.clone(),
+            reset_hour: self.reset_hour,
+            scopes,
+        })
+    }
+
+    pub fn set_limit(
+        &self,
+        scope: QuotaScope,
+        scope_id: &str,
+        daily_limit_bytes: Option<u64>,
+    ) -> Result<()> {
+        if scope == QuotaScope::Global {
+            scope_id_check(scope_id)?;
+        } else if scope_id.trim().is_empty() {
+            return Err(CoreError::validation("该维度必须指定 scope_id"));
+        }
+        if let Some(limit) = daily_limit_bytes {
+            if limit == 0 {
+                return Err(CoreError::validation(
+                    "每日额度必须大于 0；取消限制请传 null",
+                ));
+            }
+        }
+        self.store.set_quota_limit(
+            scope,
+            scope_id,
+            daily_limit_bytes,
+            daily_limit_bytes.is_some(),
+        )
+    }
+
+    pub fn adjust(&self, input: &AdjustmentInput) -> Result<QuotaAdjustment> {
+        if input.extra_bytes == 0 {
+            return Err(CoreError::validation("extra_bytes 不能为 0"));
+        }
+        if input.scope_type == QuotaScope::Global && !input.scope_id.is_empty() {
+            return Err(CoreError::validation("global 维度的 scope_id 必须为空"));
+        }
+        if input.scope_type != QuotaScope::Global && input.scope_id.trim().is_empty() {
+            return Err(CoreError::validation("该维度必须指定 scope_id"));
+        }
+        let day_key = input
+            .day_key
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| self.day_key());
+        if NaiveDate::parse_from_str(&day_key, "%Y-%m-%d").is_err() {
+            return Err(CoreError::validation("day_key 格式必须为 YYYY-MM-DD"));
+        }
+        let adj = QuotaAdjustment {
+            id: uuid::Uuid::now_v7().to_string(),
+            day_key,
+            scope_type: input.scope_type,
+            scope_id: input.scope_id.clone(),
+            extra_bytes: input.extra_bytes,
+            reason: input.reason.clone(),
+            created_at: self.clock.now_ms(),
+        };
+        self.store.add_adjustment(&adj)?;
+        Ok(adj)
+    }
+
+    /// 最近 `days` 天用量（含今天）。可按维度过滤。
+    pub fn usage_history(
+        &self,
+        days: u32,
+        scope: Option<(QuotaScope, String)>,
+    ) -> Result<Vec<DailyUsage>> {
+        let days = days.clamp(1, 400);
+        let to_day = self.day_key();
+        let to_date = NaiveDate::parse_from_str(&to_day, "%Y-%m-%d")
+            .map_err(|e| CoreError::internal(format!("日期解析失败: {e}")))?;
+        let from_day = (to_date - Duration::days(days as i64 - 1))
+            .format("%Y-%m-%d")
+            .to_string();
+        let rows = self.store.usage_history(&from_day, &to_day)?;
+        let mut out = Vec::new();
+        for (day, scope_type, scope_id, up, down) in rows {
+            if let Some((want_scope, want_id)) = &scope {
+                if &scope_type != want_scope || &scope_id != want_id {
+                    continue;
+                }
+            }
+            out.push(DailyUsage {
+                day_key: day,
+                scope_type,
+                scope_id,
+                upload: up,
+                download: down,
+            });
+        }
+        Ok(out)
+    }
+}
+
+fn scope_id_check(scope_id: &str) -> Result<()> {
+    if !scope_id.is_empty() {
+        return Err(CoreError::validation("global 维度的 scope_id 必须为空"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::FixedClock;
+
+    fn mgr(now_ms: i64, tz: &str, reset_hour: u32) -> (QuotaManager, Arc<FixedClock>) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let clock = FixedClock::shared(now_ms);
+        let q = QuotaManager::new(store, clock.clone(), tz, reset_hour);
+        (q, clock)
+    }
+
+    // 2026-12-30 08:00:00 UTC
+    const T0: i64 = 1_798_617_600_000;
+
+    #[test]
+    fn day_key_respects_timezone_and_reset_hour() {
+        let (q, _) = mgr(T0, "Asia/Shanghai", 0);
+        // UTC 08:00 = 上海 16:00
+        assert_eq!(q.day_key(), "2026-12-30");
+        let (q2, _) = mgr(T0, "America/New_York", 0);
+        // UTC 08:00 = 纽约 03:00
+        assert_eq!(q2.day_key(), "2026-12-30");
+        let (q3, _) = mgr(T0, "UTC", 12);
+        // 12 点重置：08:00 - 12h = 前一天 20:00
+        assert_eq!(q3.day_key(), "2026-12-29");
+    }
+
+    #[test]
+    fn day_key_rolls_over_across_utc_midnight_in_shanghai() {
+        let (q, clock) = mgr(T0, "Asia/Shanghai", 0);
+        assert_eq!(q.day_key(), "2026-12-30");
+        // 上海 16:00 + 9h = 次日 01:00
+        clock.advance(9 * 3600 * 1000);
+        assert_eq!(q.day_key(), "2026-12-31");
+    }
+
+    #[test]
+    fn reserve_respects_three_scopes_and_takes_strictest() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Global, "", Some(1000)).unwrap();
+        q.set_limit(QuotaScope::Account, "acc", Some(600)).unwrap();
+        q.set_limit(QuotaScope::Task, "task", Some(2000)).unwrap();
+
+        let r1 = q.reserve("task", "acc", Direction::Upload, 400).unwrap();
+        assert_eq!(r1.allowed, 400);
+        // 账户剩 200，任务剩 1600 → 取 200
+        let r2 = q.reserve("task", "acc", Direction::Upload, 400).unwrap();
+        assert_eq!(r2.allowed, 200);
+        // 账户耗尽
+        let err = q.reserve("task", "acc", Direction::Upload, 1).unwrap_err();
+        assert!(err.is(codes::QUOTA_EXHAUSTED));
+        assert_eq!(err.details["scope_type"], "account");
+        assert_eq!(err.details["scope_id"], "acc");
+
+        // 其他任务同账户同样受限
+        let err = q
+            .reserve("task2", "acc", Direction::Download, 1)
+            .unwrap_err();
+        assert_eq!(err.details["scope_type"], "account");
+    }
+
+    #[test]
+    fn reserve_counts_upload_and_download_together() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Account, "acc", Some(1000)).unwrap();
+        q.reserve("t", "acc", Direction::Upload, 600).unwrap();
+        let r = q.reserve("t", "acc", Direction::Download, 500).unwrap();
+        assert_eq!(r.allowed, 400);
+        let err = q.reserve("t", "acc", Direction::Download, 1).unwrap_err();
+        assert!(err.is(codes::QUOTA_EXHAUSTED));
+        // 次日恢复
+        let (_q2, _) = mgr(T0 + 24 * 3600 * 1000, "UTC", 0);
+        assert_eq!(
+            _q2.reserve("t", "acc", Direction::Upload, 1000)
+                .unwrap()
+                .allowed,
+            1000
+        );
+    }
+
+    #[test]
+    fn rollback_restores_quota() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Account, "acc", Some(500)).unwrap();
+        let (q, _): (QuotaManager, _) = (q, ());
+        let r = q.reserve("t", "acc", Direction::Upload, 300).unwrap();
+        q.rollback("t", "acc", Direction::Upload, &r, 300).unwrap();
+        let st = q.status().unwrap();
+        assert_eq!(st.scopes[0].used, 0);
+        let r2 = q.reserve("t", "acc", Direction::Upload, 500).unwrap();
+        assert_eq!(r2.allowed, 500);
+    }
+
+    #[test]
+    fn no_limits_means_unlimited_and_unrecorded() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        let r = q
+            .reserve("t", "acc", Direction::Upload, 10_000_000)
+            .unwrap();
+        assert_eq!(r.allowed, 10_000_000);
+        let status = q.status().unwrap();
+        assert!(status.scopes.is_empty());
+    }
+
+    #[test]
+    fn adjustments_change_effective_limit() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Task, "t", Some(1000)).unwrap();
+        let adj = q
+            .adjust(&AdjustmentInput {
+                day_key: None,
+                scope_type: QuotaScope::Task,
+                scope_id: "t".into(),
+                extra_bytes: 500,
+                reason: Some("临时追加".into()),
+            })
+            .unwrap();
+        assert_eq!(adj.day_key, "2026-12-30");
+        let r = q.reserve("t", "acc", Direction::Upload, 2000).unwrap();
+        assert_eq!(r.allowed, 1500);
+        // 负数调整让有效额度降到 0
+        q.adjust(&AdjustmentInput {
+            day_key: None,
+            scope_type: QuotaScope::Task,
+            scope_id: "t".into(),
+            extra_bytes: -10_000,
+            reason: None,
+        })
+        .unwrap();
+        let err = q.reserve("t", "acc", Direction::Upload, 1).unwrap_err();
+        assert!(err.is(codes::QUOTA_EXHAUSTED));
+    }
+
+    #[test]
+    fn usage_history_aggregates_per_day() {
+        let (q, clock) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Account, "acc", Some(1_000_000))
+            .unwrap();
+        q.reserve("t", "acc", Direction::Upload, 100).unwrap();
+        q.reserve("t", "acc", Direction::Download, 50).unwrap();
+        clock.advance(24 * 3600 * 1000);
+        q.reserve("t", "acc", Direction::Upload, 70).unwrap();
+        let hist = q
+            .usage_history(7, Some((QuotaScope::Account, "acc".into())))
+            .unwrap();
+        assert_eq!(hist.len(), 2);
+        assert_eq!((hist[0].upload, hist[0].download), (100, 50));
+        assert_eq!((hist[1].upload, hist[1].download), (70, 0));
+        assert_eq!(hist[0].day_key, "2026-12-30");
+        assert_eq!(hist[1].day_key, "2026-12-31");
+    }
+
+    #[test]
+    fn invalid_inputs_rejected() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        assert!(q.set_limit(QuotaScope::Account, "", Some(1)).is_err());
+        assert!(q.set_limit(QuotaScope::Global, "x", Some(1)).is_err());
+        assert!(q.set_limit(QuotaScope::Global, "", Some(0)).is_err());
+        assert!(q
+            .adjust(&AdjustmentInput {
+                day_key: Some("bad".into()),
+                scope_type: QuotaScope::Global,
+                scope_id: String::new(),
+                extra_bytes: 1,
+                reason: None,
+            })
+            .is_err());
+    }
+}
