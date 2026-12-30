@@ -24,10 +24,12 @@ base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
+clap = { version = "4", features = ["derive"] }
 futures = "0.3"
 filetime = "0.2"
 futures-rustls = "0.26"
 globset = "0.4"
+http-body-util = "0.1"
 hex = "0.4"
 httpdate = "1"
 iana-time-zone = "0.1"
@@ -47,9 +49,11 @@ suppaftp = { version = "6", default-features = false, features = ["async", "asyn
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "net", "time", "sync", "io-util", "signal"] }
 tokio-util = { version = "0.7", features = ["rt"] }
+toml = "0.8"
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["trace", "limit"] }
+tower-http = { version = "0.6", features = ["limit"] }
 tracing = "0.1"
+tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7"] }
 webpki-roots = "1"
