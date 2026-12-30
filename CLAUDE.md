@@ -99,3 +99,11 @@ docs/                    # 设计文档
 - 每次提交前：`cargo fmt --check`、`cargo clippy --workspace -- -D warnings`、`cargo test --workspace`、`pnpm -C web build`（阶段性与全量按范围执行）。
 - Conventional Commits（`feat:` `fix:` `refactor:` `docs:` `test:` `chore:` `ci:` `perf:`），不加署名尾注。
 - 修改领域枚举、决策矩阵、配额口径、API 契约、目录布局或打包规范时，必须同步更新 `docs/` 与本文件。
+
+## 实现现状与高频命令（v0.1.0）
+
+- 代码已落地：`cloudbox-proto`（Fake/WebDAV/FTP/FTPS/SFTP + 契约测试）、`cloudbox-core`（领域/存储/引擎/配额/回收站/调度/AppService + 单测与端到端集成测试）、`cloudbox-server`（axum API + SSE + 内嵌前端 + 鉴权 + API 测试）、`web/`（React+TS 六页面，`pnpm build` 通过）、`apps/desktop/src-tauri`（Tauri v2 薄命令层，`cargo check` 通过）、`packaging/` 与 `.github/workflows/{ci,release}.yml`。
+- 与设计文档的已知偏差与简化（WebDAV Digest、FTPS implicit、verify_content 远端哈希、单 Run 串行执行、冲突 resolve 语义、预演不落库、仅配置额度时记账等）统一记录在 `docs/12-实现说明与偏差.md`，修改相关逻辑时同步更新该文档。
+- `apps/desktop/src-tauri` 为独立 Cargo 工程（不在根 workspace，`apps/desktop/src-tauri/Cargo.lock` 单独提交）；`web/` 为独立 pnpm 工程（pnpm v12 需 `web/pnpm-workspace.yaml` 的 `allowBuilds: { esbuild: true }`）。
+- 本机（Windows）默认使用 `stable-x86_64-pc-windows-msvc` 工具链（已 `rustup override set`）；仓库 `.cargo/config.toml` 仅配置 Linux 交叉链接器。
+- 常用验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`pnpm -C web build`、`(cd apps/desktop/src-tauri && cargo check)`。

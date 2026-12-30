@@ -16,5 +16,6 @@ Windows 以 Tauri 桌面端呈现，Linux 以无头服务 + Web 管理界面呈�
 | [09-UI设计规范.md](09-UI设计规范.md) | 清爽风设计语言、设计令牌、页面与交互 |
 | [10-工程结构与路线图.md](10-工程结构与路线图.md) | Crate 布局、依赖选型、测试策略、里程碑 |
 | [11-打包与发布.md](11-打包与发布.md) | GitHub Actions（tag `v*`/手动）、deb/rpm/tar.gz/exe 制品、`/opt/apps/cloudbox` 布局与 systemd 自启 |
+| [12-实现说明与偏差.md](12-实现说明与偏差.md) | v0.1.0 实现现状、与设计文档的差异和运行须知 |
 
 项目级硬性规范见根目录 [CLAUDE.md](../CLAUDE.md)。

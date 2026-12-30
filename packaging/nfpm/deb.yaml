@@ -1,0 +1,45 @@
+# 由 release 工作流用 sed 替换 @@ARCH@@ / @@VERSION@@ 后交给 nfpm 打包
+name: cloudbox
+arch: @@ARCH@@
+platform: linux
+version: @@VERSION@@
+release: "1"
+section: net
+priority: optional
+maintainer: cloudBox Maintainers <maintainers@example.com>
+description: |
+  cloudBox file sync server (WebDAV/FTP/SFTP) with embedded web UI.
+vendor: cloudBox
+homepage: https://github.com/mrcong/cloudBox
+license: MIT
+depends:
+  - adduser
+contents:
+  - src: dist/bin/cloudbox-server
+    dst: /opt/apps/cloudbox/bin/cloudbox-server
+    file_info:
+      mode: 0755
+  - src: packaging/config/config.toml.example
+    dst: /opt/apps/cloudbox/config/config.toml.example
+    file_info:
+      mode: 0640
+  - src: packaging/systemd/cloudbox.service
+    dst: /usr/lib/systemd/system/cloudbox.service
+    file_info:
+      mode: 0644
+  - dst: /opt/apps/cloudbox/config
+    type: dir
+    file_info:
+      mode: 0750
+  - dst: /opt/apps/cloudbox/data
+    type: dir
+    file_info:
+      mode: 0750
+  - dst: /opt/apps/cloudbox/logs
+    type: dir
+    file_info:
+      mode: 0750
+scripts:
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh

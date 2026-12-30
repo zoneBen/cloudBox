@@ -1,0 +1,338 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要构建的 tag（如 v0.1.0，需已存在）"
+        required: true
+      publish:
+        description: "是否创建/更新 GitHub Release（手动触发默认仅产出 artifacts）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  NFPM_VERSION: v2.43.0
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.m.outputs.tag }}
+      version: ${{ steps.m.outputs.version }}
+    steps:
+      - id: m
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if ! echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "无效的 tag（必须匹配 ^vX.Y.Z）: $TAG" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  web:
+    needs: [meta]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+  linux-deb:
+    needs: [meta, web]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust: x86_64-unknown-linux-gnu
+            deb: amd64
+            cc: ""
+          - rust: aarch64-unknown-linux-gnu
+            deb: arm64
+            cc: gcc-aarch64-linux-gnu
+          - rust: armv7-unknown-linux-gnueabihf
+            deb: armhf
+            cc: gcc-arm-linux-gnueabihf
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build deb in ubuntu:18.04 (glibc 2.27 baseline)
+        env:
+          TARGET: ${{ matrix.rust }}
+          DEB_ARCH: ${{ matrix.deb }}
+          CC_PKG: ${{ matrix.cc }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          NFPM_VERSION: ${{ env.NFPM_VERSION }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD":/src -w /src \
+            -e TARGET -e DEB_ARCH -e CC_PKG -e VERSION -e NFPM_VERSION \
+            ubuntu:18.04 bash -c '
+              set -euxo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq curl ca-certificates build-essential pkg-config git $CC_PKG >/dev/null
+              if [ "$TARGET" = "aarch64-unknown-linux-gnu" ]; then
+                export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+              elif [ "$TARGET" = "armv7-unknown-linux-gnueabihf" ]; then
+                export CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc
+                export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=arm-linux-gnueabihf-gcc
+              fi
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+              . "$HOME/.cargo/env"
+              rustup target add "$TARGET"
+              git config --global --add safe.directory /src
+              cargo build --release --locked --bin cloudbox-server --target "$TARGET"
+              mkdir -p dist/bin
+              cp "target/$TARGET/release/cloudbox-server" dist/bin/cloudbox-server
+              curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_x86_64.tar.gz" | tar -xz -C /usr/local/bin nfpm
+              sed -e "s/@@ARCH@@/${DEB_ARCH}/g" -e "s/@@VERSION@@/${VERSION}/g" packaging/nfpm/deb.yaml > /tmp/nfpm-deb.yaml
+              nfpm package -f /tmp/nfpm-deb.yaml -p deb -t "dist/cloudbox_${VERSION}_${DEB_ARCH}.deb"
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.deb }}
+          path: dist/cloudbox_*.deb
+
+  linux-rpm:
+    needs: [meta, web]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust: x86_64-unknown-linux-gnu
+            rpm: x86_64
+            platform: linux/amd64
+            image: centos:7
+            nfpm_arch: x86_64
+          - rust: aarch64-unknown-linux-gnu
+            rpm: aarch64
+            platform: linux/arm64/v8
+            image: arm64v8/centos:7
+            nfpm_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: docker/setup-qemu-action@v3
+        if: matrix.rpm == 'aarch64'
+      - name: Build rpm in centos:7 (glibc 2.17 baseline)
+        env:
+          TARGET: ${{ matrix.rust }}
+          RPM_ARCH: ${{ matrix.rpm }}
+          PLATFORM: ${{ matrix.platform }}
+          IMAGE: ${{ matrix.image }}
+          NFPM_ARCH: ${{ matrix.nfpm_arch }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          NFPM_VERSION: ${{ env.NFPM_VERSION }}
+        run: |
+          docker run --rm --platform "$PLATFORM" \
+            -v "$PWD":/src -w /src \
+            -e TARGET -e RPM_ARCH -e VERSION -e NFPM_ARCH -e NFPM_VERSION \
+            "$IMAGE" bash -c '
+              set -euxo pipefail
+              # CentOS 7 已 EOL，切换到 vault 归档源
+              sed -i -e "s|^mirrorlist=|#mirrorlist=|g" -e "s|^#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g" /etc/yum.repos.d/CentOS-*.repo
+              yum install -y -q curl ca-certificates git gcc gcc-c++ make
+              yum install -y -q centos-release-scl || true
+              if yum install -y -q devtoolset-9-gcc devtoolset-9-gcc-c++; then
+                export PATH="/opt/rh/devtoolset-9/root/usr/bin:$PATH"
+              fi
+              export CC=gcc
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+              . "$HOME/.cargo/env"
+              git config --global --add safe.directory /src
+              cargo build --release --locked --bin cloudbox-server --target "$TARGET"
+              mkdir -p dist/bin
+              cp "target/$TARGET/release/cloudbox-server" dist/bin/cloudbox-server
+              curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_${NFPM_ARCH}.tar.gz" | tar -xz -C /usr/local/bin nfpm
+              sed -e "s/@@ARCH@@/${RPM_ARCH}/g" -e "s/@@VERSION@@/${VERSION}/g" packaging/nfpm/rpm.yaml > /tmp/nfpm-rpm.yaml
+              nfpm package -f /tmp/nfpm-rpm.yaml -p rpm -t "dist/cloudbox-${VERSION}-1.el7.${RPM_ARCH}.rpm"
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.rpm }}
+          path: dist/cloudbox-*.rpm
+
+  linux-tar:
+    needs: [meta, web]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rust: x86_64-unknown-linux-gnu
+            tar_arch: x86_64
+          - rust: aarch64-unknown-linux-gnu
+            tar_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build binary in ubuntu:18.04 and assemble tar.gz
+        env:
+          TARGET: ${{ matrix.rust }}
+          TAR_ARCH: ${{ matrix.tar_arch }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD":/src -w /src \
+            -e TARGET -e TAR_ARCH -e VERSION \
+            ubuntu:18.04 bash -c '
+              set -euxo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq curl ca-certificates build-essential pkg-config git gcc-aarch64-linux-gnu >/dev/null
+              if [ "$TARGET" = "aarch64-unknown-linux-gnu" ]; then
+                export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+              fi
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+              . "$HOME/.cargo/env"
+              rustup target add "$TARGET"
+              git config --global --add safe.directory /src
+              cargo build --release --locked --bin cloudbox-server --target "$TARGET"
+              mkdir -p dist/bin
+              cp "target/$TARGET/release/cloudbox-server" dist/bin/cloudbox-server
+            '
+          PKG="cloudbox-${VERSION}"
+          rm -rf "stage/${PKG}"
+          mkdir -p "stage/${PKG}/bin" "stage/${PKG}/config" "stage/${PKG}/systemd"
+          cp dist/bin/cloudbox-server "stage/${PKG}/bin/cloudbox-server"
+          cp packaging/config/config.toml.example "stage/${PKG}/config/config.toml.example"
+          cp packaging/systemd/cloudbox.service "stage/${PKG}/systemd/cloudbox.service"
+          cp packaging/tarball/install.sh packaging/tarball/uninstall.sh packaging/tarball/README.txt "stage/${PKG}/"
+          chmod +x "stage/${PKG}/install.sh" "stage/${PKG}/uninstall.sh" "stage/${PKG}/bin/cloudbox-server"
+          tar -C stage -czf "dist/cloudbox-${VERSION}-linux-${TAR_ARCH}.tar.gz" "${PKG}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tar-${{ matrix.tar_arch }}
+          path: dist/cloudbox-*-linux-*.tar.gz
+
+  windows-exe:
+    needs: [meta]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build NSIS installer
+        working-directory: apps/desktop/src-tauri
+        run: cargo tauri build --bundles nsis
+      - name: Collect artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exe = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "未找到 NSIS 安装包" }
+          Copy-Item $exe.FullName "dist/cloudbox_${{ needs.meta.outputs.version }}_x64-setup.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/cloudbox_*_x64-setup.exe
+
+  release:
+    needs: [meta, web, linux-deb, linux-rpm, linux-tar, windows-exe]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rpm-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tar-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: dist
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          ls -la
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-all
+          path: dist
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish == true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "cloudBox $TAG" --generate-notes
+          fi
