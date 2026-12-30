@@ -62,14 +62,24 @@ pub fn local_trash_path(root: &Path, trash_dir: &str, trash_id: &str, rel: &RelP
     rel.to_local(&root.join(trash_dir).join(trash_id))
 }
 
-/// 远端回收站容器路径 `/{trash_dir}/{trash_id}`。
-pub fn remote_trash_container(trash_dir: &str, trash_id: &str) -> RemotePath {
-    RemotePath::new(&format!("/{trash_dir}/{trash_id}")).expect("回收站路径合法")
+/// 远端回收站容器路径 `<base>/{trash_dir}/{trash_id}`。
+pub fn remote_trash_container(base: &RemotePath, trash_dir: &str, trash_id: &str) -> RemotePath {
+    if base.is_root() {
+        RemotePath::new(&format!("/{trash_dir}/{trash_id}")).expect("回收站路径合法")
+    } else {
+        RemotePath::new(&format!("{}/{trash_dir}/{trash_id}", base.as_str()))
+            .expect("回收站路径合法")
+    }
 }
 
 /// 远端回收站中某条目的路径。
-pub fn remote_trash_path(trash_dir: &str, trash_id: &str, rel: &RelPath) -> RemotePath {
-    remote_trash_container(trash_dir, trash_id).join_rel(rel)
+pub fn remote_trash_path(
+    base: &RemotePath,
+    trash_dir: &str,
+    trash_id: &str,
+    rel: &RelPath,
+) -> RemotePath {
+    remote_trash_container(base, trash_dir, trash_id).join_rel(rel)
 }
 
 fn write_meta_local(container_dir: &Path, meta: &Value) -> Result<()> {
@@ -153,20 +163,22 @@ pub fn trash_local(
 /// 远端文件/目录移入远端回收站（服务器端 rename，不消耗流量）。
 pub async fn trash_remote(
     remote: &dyn RemoteFs,
+    base: &RemotePath,
     rel: &RelPath,
     trash_dir: &str,
     trash_id: &str,
     meta: &Value,
 ) -> Result<()> {
-    let container = remote_trash_container(trash_dir, trash_id);
-    let dst = remote_trash_path(trash_dir, trash_id, rel);
+    let container = remote_trash_container(base, trash_dir, trash_id);
+    let dst = remote_trash_path(base, trash_dir, trash_id, rel);
     remote.create_dir_all(&container).await?;
     if let Some(parent) = dst.parent() {
         if parent != container {
             remote.create_dir_all(&parent).await?;
         }
     }
-    remote.rename(&rel.to_remote(), &dst, false).await?;
+    let src = base.join_rel(rel);
+    remote.rename(&src, &dst, false).await?;
     let meta_bytes = bytes::Bytes::from(serde_json::to_vec_pretty(meta)?);
     let meta_tmp = container
         .join(".cloudbox-meta.json.tmp")
@@ -223,13 +235,14 @@ pub async fn delete_remote_tree(remote: &dyn RemoteFs, dir: &RemotePath) -> Resu
 /// 彻底删除远端回收站中的某个条目及其容器（元数据 + 空容器目录）。
 pub async fn purge_remote_trash_item(
     remote: &dyn RemoteFs,
+    base: &RemotePath,
     trash_dir: &str,
     trash_id: &str,
     rel: &RelPath,
     kind: EntryKind,
 ) -> Result<()> {
-    let container = remote_trash_container(trash_dir, trash_id);
-    let item = remote_trash_path(trash_dir, trash_id, rel);
+    let container = remote_trash_container(base, trash_dir, trash_id);
+    let item = remote_trash_path(base, trash_dir, trash_id, rel);
     match kind {
         EntryKind::File => match remote.delete_file(&item).await {
             Ok(()) => {}
@@ -375,12 +388,17 @@ mod tests {
     fn remote_trash_paths() {
         let rel = RelPath::new("docs/a.txt").unwrap();
         assert_eq!(
-            remote_trash_path(".cloudbox-trash", "T1", &rel).as_str(),
+            remote_trash_path(&RemotePath::root(), ".cloudbox-trash", "T1", &rel).as_str(),
             "/.cloudbox-trash/T1/docs/a.txt"
         );
         assert_eq!(
-            remote_trash_container(".cloudbox-trash", "T1").as_str(),
+            remote_trash_container(&RemotePath::root(), ".cloudbox-trash", "T1").as_str(),
             "/.cloudbox-trash/T1"
+        );
+        let base = RemotePath::new("/backup").unwrap();
+        assert_eq!(
+            remote_trash_path(&base, ".cloudbox-trash", "T1", &rel).as_str(),
+            "/backup/.cloudbox-trash/T1/docs/a.txt"
         );
     }
 }

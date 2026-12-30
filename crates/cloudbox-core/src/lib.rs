@@ -4,6 +4,7 @@
 
 pub mod clock;
 pub mod domain;
+pub mod engine;
 pub mod error;
 pub mod events;
 pub mod quota;
