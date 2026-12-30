@@ -8,7 +8,7 @@ members = [
 exclude = ["apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 
@@ -29,6 +29,7 @@ futures = "0.3"
 filetime = "0.2"
 futures-rustls = "0.26"
 globset = "0.4"
+notify = "6"
 http-body-util = "0.1"
 hex = "0.4"
 httpdate = "1"

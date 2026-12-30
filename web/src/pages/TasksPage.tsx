@@ -57,6 +57,14 @@ const KIND_ICON: Record<ActionKind, typeof ArrowUpFromLine> = {
   skip: XCircle,
 };
 
+const TRIGGER_TEXT: Record<string, string> = {
+  manual: "手动",
+  schedule: "计划",
+  watch: "实时监听",
+  auto_resume: "日切恢复",
+  startup: "启动",
+};
+
 const MODE_TEXT: Record<SyncMode, string> = {
   two_way: "双向同步",
   local_to_remote: "仅上传",
@@ -74,7 +82,7 @@ interface TaskForm {
   onRemoteDelete: DeletePolicy;
   trashRetentionDays: string;
   trashMaxBytesGb: string;
-  scheduleKind: "manual" | "interval" | "daily";
+  scheduleKind: "manual" | "interval" | "daily" | "watch";
   scheduleValue: string;
   enabled: boolean;
 }
@@ -99,6 +107,9 @@ function formFromTask(t: SyncTaskDto): TaskForm {
 }
 
 function scheduleFromForm(f: TaskForm): Schedule {
+  if (f.scheduleKind === "watch") {
+    return { kind: "watch" };
+  }
   if (f.scheduleKind === "interval") {
     return { kind: "interval", minutes: Math.max(1, parseInt(f.scheduleValue || "60", 10) || 60) };
   }
@@ -339,7 +350,7 @@ export default function TasksPage({ client }: { client: CloudboxClient }) {
               </div>
               {displayRun && (
                 <div className="faint" style={{ marginTop: 6 }}>
-                  最近运行：{formatTime(displayRun.startedAt)} · 触发 {displayRun.trigger} · 上传 {displayRun.stats.upload} · 下载{" "}
+                  最近运行：{formatTime(displayRun.startedAt)} · 触发 {TRIGGER_TEXT[displayRun.trigger] ?? displayRun.trigger} · 上传 {displayRun.stats.upload} · 下载{" "}
                   {displayRun.stats.download} · 删除 {displayRun.stats.delete} · 回收站 {displayRun.stats.trash} · 冲突{" "}
                   {displayRun.stats.conflict}
                   {displayRun.stats.failed > 0 ? ` · 失败 ${displayRun.stats.failed}` : ""} · 耗时{" "}
@@ -715,12 +726,13 @@ export default function TasksPage({ client }: { client: CloudboxClient }) {
                     })
                   }
                 >
+                  <option value="watch">实时监听（本地变化立即同步）</option>
                   <option value="manual">手动触发</option>
                   <option value="interval">每隔 N 分钟</option>
                   <option value="daily">每日定时</option>
                 </select>
               </div>
-              {form.scheduleKind !== "manual" && (
+              {(form.scheduleKind === "interval" || form.scheduleKind === "daily") && (
                 <div className="field">
                   <label className="field-label">{form.scheduleKind === "interval" ? "间隔" : "时间"}</label>
                   <input
@@ -729,6 +741,11 @@ export default function TasksPage({ client }: { client: CloudboxClient }) {
                     value={form.scheduleValue}
                     onChange={(e) => setForm({ ...form, scheduleValue: e.target.value })}
                   />
+                </div>
+              )}
+              {form.scheduleKind === "watch" && (
+                <div className="banner banner-info" style={{ marginBottom: "var(--sp-3)", fontSize: "var(--fs-caption)" }}>
+                  实时监听本地目录：文件新增 / 修改 / 删除后约 0.4 秒自动触发同步；没有变化时不扫描、不访问远端。
                 </div>
               )}
               <label className="switch" style={{ marginTop: 4 }}>

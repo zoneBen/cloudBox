@@ -16,7 +16,10 @@ mod settings;
 mod tasks;
 mod trash;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("migrations/0001_init.sql")),
+    (2, include_str!("migrations/0002_watch_trigger.sql")),
+];
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -38,8 +41,9 @@ impl Store {
 
     fn init(mut conn: Connection) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
+        // 迁移期间关闭外键（迁移可能需要重建被引用的表）；迁移完成后重新开启
+        conn.pragma_update(None, "foreign_keys", "OFF")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
@@ -65,6 +69,7 @@ impl Store {
                 tx.commit()?;
             }
         }
+        conn.pragma_update(None, "foreign_keys", "ON")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -96,7 +101,56 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, 1);
+            assert_eq!(v, 2);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_v1_database_to_v2_preserving_runs_and_allows_watch_trigger() {
+        let dir = std::env::temp_dir().join(format!("cb-store-v1-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch(include_str!("migrations/0001_init.sql"))
+                .unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+                 INSERT INTO schema_migrations(version, applied_at) VALUES (1, 1);
+                 INSERT INTO accounts(id,name,protocol,host,port,username,created_at,updated_at)
+                   VALUES ('a1','acc','sftp','h',22,'u',1,1);
+                 INSERT INTO sync_tasks(id,name,account_id,local_path,mode,created_at,updated_at)
+                   VALUES ('t1','t','a1','/tmp/x','two_way',1,1);
+                 INSERT INTO sync_runs(id,task_id,trigger,state,started_at)
+                   VALUES ('r1','t1','schedule','completed',1);",
+            )
+            .unwrap();
+        }
+        let s = Store::open(&db).unwrap();
+        {
+            let conn = s.lock();
+            let v: i64 = conn
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(v, 2);
+            let n: i64 = conn
+                .query_row("SELECT COUNT(*) FROM sync_runs", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 1, "旧运行记录应保留");
+            conn.execute(
+                "INSERT INTO sync_runs(id,task_id,trigger,state,started_at) VALUES ('r2','t1','watch','completed',2)",
+                [],
+            )
+            .unwrap();
+            // 外键在迁移后重新启用
+            let bad = conn.execute(
+                "INSERT INTO sync_runs(id,task_id,trigger,state,started_at) VALUES ('r3','missing','watch','completed',3)",
+                [],
+            );
+            assert!(bad.is_err());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

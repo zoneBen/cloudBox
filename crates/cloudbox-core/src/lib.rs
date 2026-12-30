@@ -15,5 +15,6 @@ pub mod service;
 pub mod store;
 pub mod throttle;
 pub mod trash;
+pub mod watcher;
 
 pub use error::{codes, CoreError, Result};

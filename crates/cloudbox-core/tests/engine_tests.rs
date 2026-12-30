@@ -1092,3 +1092,76 @@ async fn rescan_after_partial_failure_retries_failed_action() {
     assert_eq!(run2.stats.failed, 0);
     assert_eq!(h.remote().read("/a.bin").unwrap().len(), 300_000);
 }
+
+#[tokio::test]
+async fn watch_schedule_triggers_on_local_changes_only() {
+    let h = harness("watch").await;
+    let local = h.local("local");
+    let mut input = task_input("watch-task", &h.account_id, &local, SyncMode::LocalToRemote);
+    input.schedule = Some(Schedule::Watch);
+    let t = h.create_task(input).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // 1) 新增文件 -> 自动触发上传（无需手动运行或间隔计划）
+    write_local(&local, "live.txt", b"v1");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        if h.remote().read("/live.txt").as_deref() == Some(&b"v1"[..]) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "等待实时上传超时(新增)"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // 等待运行结束并检查触发来源
+    let mut run = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let st = h.svc.task_status(&t.id).unwrap();
+        if st.run.is_none() {
+            if let Some(last) = st.last_run {
+                run = Some(last);
+                break;
+            }
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let run1 = run.unwrap();
+    assert_eq!(run1.trigger, Trigger::Watch, "触发来源应为 watch");
+    assert_eq!(run1.state, RunState::Completed);
+    let runs_count = || h.svc.runs_list(&t.id, 50).unwrap().len();
+    let count1 = runs_count();
+
+    // 2) 修改文件内容 -> 再次自动触发上传
+    write_local(&local, "live.txt", b"version-2");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        if h.remote().read("/live.txt").as_deref() == Some(&b"version-2"[..]) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "等待实时上传超时(修改)"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if h.svc.task_status(&t.id).unwrap().run.is_none() {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(runs_count() > count1, "修改后应产生新的运行");
+
+    // 3) 保留目录（临时文件/回收站）内的变化不触发同步
+    let before = runs_count();
+    write_local(&local, ".cloudbox-part/ignore.part", b"junk");
+    write_local(&local, ".cloudbox-trash/T1/old.txt", b"old");
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(runs_count(), before, "保留目录内的变化不应触发同步");
+}

@@ -191,6 +191,7 @@ string_enum!(RestoreConflict {
 string_enum!(Trigger {
     Manual => "manual",
     Schedule => "schedule",
+    Watch => "watch",
     AutoResume => "auto_resume",
     Startup => "startup",
 });
@@ -440,8 +441,14 @@ impl Default for FilterConfig {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Schedule {
     Manual,
-    Interval { minutes: u32 },
-    Daily { time: String },
+    Interval {
+        minutes: u32,
+    },
+    Daily {
+        time: String,
+    },
+    /// 实时监听本地目录：文件新增/修改/删除后防抖触发同步
+    Watch,
 }
 
 #[allow(clippy::derivable_impls)]

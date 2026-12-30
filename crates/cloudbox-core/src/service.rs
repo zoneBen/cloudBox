@@ -26,6 +26,7 @@ use crate::secrets::{account_passphrase_ref, account_password_ref, SecretBox};
 use crate::store::Store;
 use crate::throttle::Throttle;
 use crate::trash;
+use crate::watcher::WatcherManager;
 
 pub struct ServiceConfig {
     pub data_dir: PathBuf,
@@ -52,6 +53,7 @@ pub struct AppService {
     pub server_bind: Option<String>,
     pub api_token: Option<String>,
     last_tick_day: Mutex<Option<String>>,
+    watchers: WatcherManager,
 }
 
 const SETTING_TZ: &str = "quota.timezone";
@@ -252,6 +254,11 @@ impl AppService {
             tracing::info!(count = stale, "已将遗留的活动运行标记为 paused_error");
         }
         let initial_day = quota.day_key();
+        // 文件监听：线程回调 -> mpsc -> 异步分发到 handle_watch_event
+        let (watch_tx, mut watch_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let watchers = WatcherManager::new(Arc::new(move |task_id: String| {
+            let _ = watch_tx.send(task_id);
+        }));
         let svc = Arc::new(Self {
             engine,
             store,
@@ -266,6 +273,7 @@ impl AppService {
             server_bind: cfg.server_bind,
             api_token: cfg.api_token,
             last_tick_day: Mutex::new(Some(initial_day)),
+            watchers,
         });
         if cfg.auto_start_scheduler {
             let weak = Arc::downgrade(&svc);
@@ -282,7 +290,61 @@ impl AppService {
                 }
             });
         }
+        {
+            // 弱引用：AppService 释放后监听通道关闭，分发任务随之退出
+            let weak = Arc::downgrade(&svc);
+            tokio::spawn(async move {
+                while let Some(id) = watch_rx.recv().await {
+                    if let Some(s) = weak.upgrade() {
+                        tokio::spawn(async move { s.handle_watch_event(id).await });
+                    } else {
+                        break;
+                    }
+                }
+            });
+        }
+        svc.reconcile_watchers();
         Ok(svc)
+    }
+
+    /// 按当前任务与设置重建文件监听（仅启用且计划为“实时监听”的任务）。
+    pub fn reconcile_watchers(&self) {
+        let tasks = self.store.list_tasks().unwrap_or_default();
+        let rt = self.settings.read().unwrap().clone();
+        self.watchers
+            .reconcile(&tasks, &rt.trash_dir_name, &rt.part_dir_name);
+    }
+
+    /// 接收文件监听触发：若任务空闲则立即发起一次 Run；若正在运行，等当前 Run 结束后补跑一次。
+    async fn handle_watch_event(&self, task_id: String) {
+        loop {
+            let Ok(Some(task)) = self.store.get_task(&task_id) else {
+                return;
+            };
+            if !task.enabled || !matches!(task.schedule, Schedule::Watch) {
+                return;
+            }
+            match self.store.find_unfinished_run(&task.id) {
+                Ok(Some(run)) if run.state.is_active() => {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    continue;
+                }
+                // 暂停中的 Run（配额/确认删除等）不自动追加触发，等待用户处理
+                Ok(Some(_)) => return,
+                _ => {}
+            }
+            match self.engine.start_task(&task, Trigger::Watch).await {
+                Ok(_) => return,
+                Err(e) if e.is(codes::TASK_BUSY) => {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::debug!(task_id = %task.id, error = %e, "文件监听触发的同步未能启动");
+                    return;
+                }
+            }
+        }
     }
 
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<Event> {
@@ -580,6 +642,7 @@ impl AppService {
         self.validate_task(&t, None)?;
         validate_schedule(&t.schedule)?;
         self.store.insert_task(&t)?;
+        self.reconcile_watchers();
         Ok(self.task_dto(&t))
     }
 
@@ -677,6 +740,7 @@ impl AppService {
             self.store.delete_all_entries(&t.id)?;
             self.store.delete_task_checkpoints(&t.id)?;
         }
+        self.reconcile_watchers();
         Ok(self.task_dto(&t))
     }
 
@@ -694,6 +758,7 @@ impl AppService {
                 .finish_run(&run.id, RunState::Cancelled, &run.stats, None, self.now())?;
         }
         self.store.delete_task(&task.id)?;
+        self.reconcile_watchers();
         Ok(())
     }
 
@@ -1493,6 +1558,7 @@ impl AppService {
         self.quota
             .reconfigure(&next.quota_timezone, next.quota_reset_hour);
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = next;
+        self.reconcile_watchers();
         Ok(self.settings_get())
     }
 
@@ -1568,6 +1634,8 @@ impl AppService {
                             now - last_started >= (*minutes as i64) * 60_000
                         }
                     }
+                    // 实时监听由 WatcherManager 触发，不走轮询
+                    Schedule::Watch => false,
                     Schedule::Daily { time } => match daily_due_ms(now, time, self.quota.tz()) {
                         Some(due_ms) => {
                             let started = self
@@ -1612,6 +1680,7 @@ fn validate_schedule(s: &Schedule) -> Result<()> {
             }
             Ok(())
         }
+        Schedule::Watch => Ok(()),
     }
 }
 

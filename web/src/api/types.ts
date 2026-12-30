@@ -31,7 +31,7 @@ export type ActionKind =
 export type ActionState = "pending" | "running" | "done" | "failed" | "paused" | "skipped";
 export type TrashSide = "local" | "remote";
 export type TrashOrigin = "local_delete" | "remote_delete" | "manual";
-export type Trigger = "manual" | "schedule" | "auto_resume" | "startup";
+export type Trigger = "manual" | "schedule" | "watch" | "auto_resume" | "startup";
 export type QuotaScope = "global" | "account" | "task";
 export type ConflictResolution = "local" | "remote" | "keep_both";
 export type RestoreConflict = "rename" | "overwrite" | "fail";
@@ -119,7 +119,8 @@ export interface FilterConfig {
 export type Schedule =
   | { kind: "manual" }
   | { kind: "interval"; minutes: number }
-  | { kind: "daily"; time: string };
+  | { kind: "daily"; time: string }
+  | { kind: "watch" };
 
 export interface SyncTaskDto {
   id: string;
