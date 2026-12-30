@@ -219,7 +219,7 @@ mod tests {
         #[cfg(not(windows))]
         {
             assert_eq!(_src1, "file");
-            assert_eq!(src2, "file");
+            assert_eq!(_src2, "file");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
