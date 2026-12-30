@@ -129,7 +129,7 @@ jobs:
 
   linux-rpm:
     needs: [meta, web]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.rpm == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -138,10 +138,12 @@ jobs:
             rpm: x86_64
             platform: linux/amd64
             image: centos:7
+            nfpm_arch: x86_64
           - rust: aarch64-unknown-linux-gnu
             rpm: aarch64
             platform: linux/arm64/v8
             image: arm64v8/alpine:3.20
+            nfpm_arch: arm64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,8 +152,6 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - uses: docker/setup-qemu-action@v3
-        if: matrix.rpm == 'aarch64'
       - name: Build x86_64 in centos:7 (glibc 2.17 baseline)
         if: matrix.rpm == 'x86_64'
         env:
@@ -176,7 +176,7 @@ jobs:
               cp target/release/cloudbox-server dist/bin/cloudbox-server
             '
           sudo chown -R "$(id -u):$(id -g)" dist || true
-      - name: Build aarch64 in alpine (static musl, runs on CentOS 7+)
+      - name: Build aarch64 on native arm64 runner in alpine (static musl)
         if: matrix.rpm == 'aarch64'
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -200,8 +200,9 @@ jobs:
           RPM_ARCH: ${{ matrix.rpm }}
           VERSION: ${{ needs.meta.outputs.version }}
           NFPM_VERSION: ${{ env.NFPM_VERSION }}
+          NFPM_ARCH: ${{ matrix.nfpm_arch }}
         run: |
-          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_x86_64.tar.gz" | tar -xz -C /tmp nfpm
+          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_${NFPM_ARCH}.tar.gz" | tar -xz -C /tmp nfpm
           chmod +x /tmp/nfpm
           sed -e "s/@@ARCH@@/${RPM_ARCH}/g" -e "s/@@VERSION@@/${VERSION}/g" packaging/nfpm/rpm.yaml > nfpm-rpm.yaml
           /tmp/nfpm package -f nfpm-rpm.yaml -p rpm -t "dist/cloudbox-${VERSION}-1.el7.${RPM_ARCH}.rpm"
