@@ -745,7 +745,7 @@ export default function TasksPage({ client }: { client: CloudboxClient }) {
               )}
               {form.scheduleKind === "watch" && (
                 <div className="banner banner-info" style={{ marginBottom: "var(--sp-3)", fontSize: "var(--fs-caption)" }}>
-                  实时监听本地目录：文件新增 / 修改 / 删除后约 0.4 秒自动触发同步；没有变化时不扫描、不访问远端。
+                  实时监听本地目录：文件新增 / 修改 / 删除停止约 10 秒后自动触发一次同步（连续写入会合并）；没有变化时不扫描、不访问远端。
                 </div>
               )}
               <label className="switch" style={{ marginTop: 4 }}>

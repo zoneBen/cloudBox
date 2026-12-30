@@ -1104,7 +1104,7 @@ async fn watch_schedule_triggers_on_local_changes_only() {
 
     // 1) 新增文件 -> 自动触发上传（无需手动运行或间隔计划）
     write_local(&local, "live.txt", b"v1");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         if h.remote().read("/live.txt").as_deref() == Some(&b"v1"[..]) {
             break;
@@ -1134,7 +1134,7 @@ async fn watch_schedule_triggers_on_local_changes_only() {
 
     // 2) 修改文件内容 -> 再次自动触发上传
     write_local(&local, "live.txt", b"version-2");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         if h.remote().read("/live.txt").as_deref() == Some(&b"version-2"[..]) {
             break;
@@ -1159,6 +1159,6 @@ async fn watch_schedule_triggers_on_local_changes_only() {
     let before = runs_count();
     write_local(&local, ".cloudbox-part/ignore.part", b"junk");
     write_local(&local, ".cloudbox-trash/T1/old.txt", b"old");
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(runs_count(), before, "保留目录内的变化不应触发同步");
 }

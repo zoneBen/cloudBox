@@ -12,8 +12,9 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::domain::{Schedule, SyncTask};
 
-/// 防抖窗口：最后一个相关事件之后静默达到该时长才触发同步（等待拷贝/保存写完）。
-const DEBOUNCE_MS: u64 = 400;
+/// 防抖窗口：最后一个相关事件之后静默达到该时长才触发同步（等待拷贝/保存写完；
+/// 一批连续写入会合并为一次同步，10 秒的延迟换取更少的扫描与远端请求）。
+const DEBOUNCE_MS: u64 = 10_000;
 
 pub type TriggerFn = Arc<dyn Fn(String) + Send + Sync>;
 

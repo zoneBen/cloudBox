@@ -10,7 +10,7 @@ Windows 用 Rust + Tauri v2 桌面端；Linux 用 Rust 无头服务 + 内嵌 Web
 - 账户 = 远端存储凭证（协议、主机、端口、用户名、密码/密钥、根路径、选项）；无管理端用户体系。`cloudbox-server` 监听非回环地址时必须配置 `api_token` 否则拒绝启动。
 - 流量限制：**全局 / 账户 / 任务** 三个维度都可设置每日额度，同时生效取最严；**上传 + 下载合计**计数。
 - 删除策略：可配置 `keep | delete | trash`（默认 `trash`），并有回收站（可恢复、按天数和容量清理）。
-- 同步模式：`two_way`、`local_to_remote`、`remote_to_local`。执行计划：`manual`、`interval`、`daily`、`watch`（实时监听本地变化，notify + 400ms 防抖，触发来源 `Trigger::Watch`）。
+- 同步模式：`two_way`、`local_to_remote`、`remote_to_local`。执行计划：`manual`、`interval`、`daily`、`watch`（实时监听本地变化，notify + 10 秒防抖，触发来源 `Trigger::Watch`）。
 - UI 风格：清爽风（浅灰底、白卡片、蓝主色、三栏布局），遵循 `docs/09-UI设计规范.md` 的设计令牌。
 - 打包发布：GitHub Actions，tag `v*` 自动触发 + `workflow_dispatch` 手动触发，8 类制品（deb×3、rpm×2、tar.gz×2、Windows exe×1），见 `docs/11-打包与发布.md`。
 
