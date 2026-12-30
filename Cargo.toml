@@ -17,6 +17,7 @@ repository = "https://github.com/mrcong/cloudBox"
 cloudbox-proto = { path = "crates/cloudbox-proto" }
 cloudbox-core = { path = "crates/cloudbox-core" }
 
+async-std = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.22"
@@ -24,6 +25,7 @@ bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 futures = "0.3"
+futures-rustls = "0.26"
 globset = "0.4"
 hex = "0.4"
 httpdate = "1"
@@ -31,10 +33,12 @@ percent-encoding = "2"
 quick-xml = "0.38"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
+rustls = "0.23"
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+suppaftp = { version = "6", default-features = false, features = ["async", "async-rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "net", "time", "sync", "io-util", "signal"] }
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -43,4 +47,5 @@ tower-http = { version = "0.6", features = ["trace", "limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7"] }
+webpki-roots = "1"
 walkdir = "2"

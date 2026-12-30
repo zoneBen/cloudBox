@@ -5,6 +5,7 @@
 pub mod conformance;
 pub mod error;
 pub mod fake;
+pub mod ftp;
 pub mod model;
 pub mod paths;
 pub mod traits;
