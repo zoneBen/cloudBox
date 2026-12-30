@@ -180,9 +180,10 @@ jobs:
               curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
               . "$HOME/.cargo/env"
               git config --global --add safe.directory /src
-              cargo build --release --locked --bin cloudbox-server --target "$TARGET"
+              # 容器与目标架构一致（x86_64 容器 / arm64 容器），直接原生构建，避免命中仓库 .cargo/config.toml 的交叉 linker 配置
+              cargo build --release --locked --bin cloudbox-server
               mkdir -p dist/bin
-              cp "target/$TARGET/release/cloudbox-server" dist/bin/cloudbox-server
+              cp "target/release/cloudbox-server" dist/bin/cloudbox-server
               curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_${NFPM_ARCH}.tar.gz" | tar -xz -C /usr/local/bin nfpm
               sed -e "s/@@ARCH@@/${RPM_ARCH}/g" -e "s/@@VERSION@@/${VERSION}/g" packaging/nfpm/rpm.yaml > /tmp/nfpm-rpm.yaml
               nfpm package -f /tmp/nfpm-rpm.yaml -p rpm -t "dist/cloudbox-${VERSION}-1.el7.${RPM_ARCH}.rpm"
@@ -217,6 +218,8 @@ jobs:
           TAR_ARCH: ${{ matrix.tar_arch }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: |
+          rm -rf dist stage
+          mkdir -p dist/bin
           docker run --rm --platform linux/amd64 \
             -v "$PWD":/src -w /src \
             -e TARGET -e TAR_ARCH -e VERSION \
@@ -234,9 +237,9 @@ jobs:
               rustup target add "$TARGET"
               git config --global --add safe.directory /src
               cargo build --release --locked --bin cloudbox-server --target "$TARGET"
-              mkdir -p dist/bin
               cp "target/$TARGET/release/cloudbox-server" dist/bin/cloudbox-server
             '
+          sudo chown -R "$(id -u):$(id -g)" dist stage 2>/dev/null || true
           PKG="cloudbox-${VERSION}"
           rm -rf "stage/${PKG}"
           mkdir -p "stage/${PKG}/bin" "stage/${PKG}/config" "stage/${PKG}/systemd"

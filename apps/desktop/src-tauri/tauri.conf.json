@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../../../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "pnpm -C ../../../web dev",
-    "beforeBuildCommand": "pnpm -C ../../../web build"
+    "beforeDevCommand": "pnpm -C ../../web dev",
+    "beforeBuildCommand": "pnpm -C ../../web build"
   },
   "app": {
     "windows": [
