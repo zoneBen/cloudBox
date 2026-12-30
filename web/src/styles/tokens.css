@@ -1,0 +1,49 @@
+/* cloudBox 清爽风设计令牌（见 docs/09-UI设计规范.md） */
+:root {
+  --bg-app: #f5f6f8;
+  --bg-panel: #ffffff;
+  --bg-subtle: #f7f8fa;
+  --bg-hover: #f0f4ff;
+  --bg-selected: #eaf2ff;
+  --border: #e5e7eb;
+  --border-strong: #d0d5dd;
+  --primary: #1677ff;
+  --primary-hover: #4096ff;
+  --primary-active: #0958d9;
+  --primary-soft: #e6f0ff;
+  --success: #00a66e;
+  --success-soft: #e6f7f0;
+  --warning: #f59e0b;
+  --warning-soft: #fef3e2;
+  --danger: #f04438;
+  --danger-soft: #feeceb;
+  --text-1: #1f2329;
+  --text-2: #5b6472;
+  --text-3: #8f959e;
+
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --fs-caption: 12px;
+  --fs-body: 13px;
+  --fs-title: 15px;
+  --fs-heading: 20px;
+  --fs-metric: 24px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.12);
+
+  --dur-fast: 120ms;
+  --dur-normal: 200ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
