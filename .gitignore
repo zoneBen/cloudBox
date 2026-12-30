@@ -1,0 +1,31 @@
+# Rust
+/target/
+**/target/
+Cargo.lock.bak
+*.pdb
+
+# Node
+node_modules/
+web/dist/
+web/node_modules/
+.vite/
+
+# Tauri
+apps/desktop/src-tauri/gen/
+
+# 打包产物
+/dist/
+*.deb
+*.rpm
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 本地运行数据
+*.db
+*.db-wal
+*.db-shm
+master.key
