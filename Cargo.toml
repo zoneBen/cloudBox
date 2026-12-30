@@ -19,12 +19,14 @@ cloudbox-core = { path = "crates/cloudbox-core" }
 
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 futures = "0.3"
 globset = "0.4"
 hex = "0.4"
+httpdate = "1"
 percent-encoding = "2"
 quick-xml = "0.38"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }

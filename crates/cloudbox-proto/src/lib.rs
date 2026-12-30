@@ -8,6 +8,7 @@ pub mod fake;
 pub mod model;
 pub mod paths;
 pub mod traits;
+pub mod webdav;
 
 pub use error::{ProtoError, ProtoResult};
 pub use traits::{ByteStream, RemoteFs};
