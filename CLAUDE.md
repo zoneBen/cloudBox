@@ -79,7 +79,7 @@ docs/                    # 设计文档
 - 系统用户 `cloudbox`，目录 750；systemd unit 安装到 `/usr/lib/systemd/system/cloudbox.service`，**默认 enable 开机自启**，默认监听 `127.0.0.1:8787`。
 - 制品（版本 = tag 去 `v`）：
   - `cloudbox_<ver>_amd64.deb`、`_arm64.deb`、`_armhf.deb`（Ubuntu 18.04+，在 `ubuntu:18.04` 容器构建，glibc 2.27 基线）
-  - `cloudbox-<ver>-1.el7.x86_64.rpm`、`...aarch64.rpm`（CentOS 7+，在 `centos:7` 容器构建，glibc 2.17 基线）
+  - `cloudbox-<ver>-1.el7.x86_64.rpm`（`centos:7` 容器构建，glibc 2.17 基线）、`...aarch64.rpm`（原生 arm64 runner + alpine 静态 musl 构建，兼容 CentOS 7+ aarch64）
   - `cloudbox-<ver>-linux-x86_64.tar.gz`、`-linux-aarch64.tar.gz`（内含 `install.sh`、`uninstall.sh`、`cloudbox.service`、`config/config.toml.example`）
   - `cloudbox_<ver>_x64-setup.exe`（Windows 10+ x64，Tauri NSIS）
   - `SHA256SUMS`
