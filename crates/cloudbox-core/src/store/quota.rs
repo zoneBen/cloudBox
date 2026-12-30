@@ -4,6 +4,9 @@ use super::Store;
 use crate::domain::{Direction, QuotaAdjustment, QuotaLimit, QuotaScope, RateLimit};
 use crate::error::Result;
 
+/// 用量历史行：`(day_key, scope_type, scope_id, upload, download)`。
+pub type UsageRow = (String, QuotaScope, String, u64, u64);
+
 /// `try_reserve` 的结果：成功返回允许的字节数；失败返回耗尽的维度。
 pub enum ReserveResult {
     Allowed(u64),
@@ -255,11 +258,7 @@ impl Store {
     }
 
     /// 用量记录：`(day_key, scope_type, scope_id, upload, download)`，按天升序。
-    pub fn usage_history(
-        &self,
-        from_day: &str,
-        to_day: &str,
-    ) -> Result<Vec<(String, QuotaScope, String, u64, u64)>> {
+    pub fn usage_history(&self, from_day: &str, to_day: &str) -> Result<Vec<UsageRow>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
             "SELECT day_key, scope_type, scope_id,

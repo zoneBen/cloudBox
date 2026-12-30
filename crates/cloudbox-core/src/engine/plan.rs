@@ -32,6 +32,7 @@ pub enum BaselineOpKind {
 #[derive(Debug, Clone)]
 pub struct BaselineOp {
     pub rel_path: RelPath,
+    pub kind: EntryKind,
     pub op: BaselineOpKind,
 }
 
@@ -175,14 +176,16 @@ pub fn invalid_name(rel: &RelPath) -> bool {
     false
 }
 
-fn upsert_cur(
+fn upsert_cur_kind(
     rel: &RelPath,
+    kind: EntryKind,
     l: Option<&Snapshot>,
     r: Option<&Snapshot>,
     tombstone: Option<Tombstone>,
 ) -> BaselineOp {
     BaselineOp {
         rel_path: rel.clone(),
+        kind,
         op: BaselineOpKind::Upsert {
             local: l.map(|s| s.to_side()),
             remote: r.map(|s| s.to_side()),
@@ -191,9 +194,28 @@ fn upsert_cur(
     }
 }
 
+fn upsert_cur(
+    rel: &RelPath,
+    l: Option<&Snapshot>,
+    r: Option<&Snapshot>,
+    tombstone: Option<Tombstone>,
+) -> BaselineOp {
+    upsert_cur_kind(rel, EntryKind::File, l, r, tombstone)
+}
+
+fn upsert_dir(
+    rel: &RelPath,
+    l: Option<&Snapshot>,
+    r: Option<&Snapshot>,
+    tombstone: Option<Tombstone>,
+) -> BaselineOp {
+    upsert_cur_kind(rel, EntryKind::Dir, l, r, tombstone)
+}
+
 fn upsert_keep(rel: &RelPath, b: &SyncEntry, tombstone: Option<Tombstone>) -> BaselineOp {
     BaselineOp {
         rel_path: rel.clone(),
+        kind: b.kind,
         op: BaselineOpKind::Upsert {
             local: b.local.clone(),
             remote: b.remote.clone(),
@@ -205,6 +227,7 @@ fn upsert_keep(rel: &RelPath, b: &SyncEntry, tombstone: Option<Tombstone>) -> Ba
 fn delete_base(rel: &RelPath) -> BaselineOp {
     BaselineOp {
         rel_path: rel.clone(),
+        kind: EntryKind::File,
         op: BaselineOpKind::Delete,
     }
 }
@@ -288,6 +311,7 @@ pub fn build_plan(
     plan
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_dir(
     task: &SyncTask,
     rel: &RelPath,
@@ -303,7 +327,7 @@ fn plan_dir(
         SyncMode::TwoWay => match (l_present, r_present) {
             (true, true) => {
                 if b.is_none() || b.map(|e| e.tombstone.is_some()).unwrap_or(false) {
-                    plan.immediate_baseline.push(upsert_cur(rel, l, r, None));
+                    plan.immediate_baseline.push(upsert_dir(rel, l, r, None));
                 }
             }
             (true, false) => {
@@ -315,7 +339,7 @@ fn plan_dir(
                     Some(e) if e.remote.is_some() => match task.on_remote_delete {
                         DeletePolicy::Keep => {
                             if e.tombstone != Some(Tombstone::RemoteDeletedKept) {
-                                plan.immediate_baseline.push(upsert_cur(
+                                plan.immediate_baseline.push(upsert_dir(
                                     rel,
                                     l,
                                     None,
@@ -349,7 +373,7 @@ fn plan_dir(
                     Some(e) if e.local.is_some() => match task.on_local_delete {
                         DeletePolicy::Keep => {
                             if e.tombstone != Some(Tombstone::LocalDeletedKept) {
-                                plan.immediate_baseline.push(upsert_cur(
+                                plan.immediate_baseline.push(upsert_dir(
                                     rel,
                                     None,
                                     r,
@@ -385,12 +409,10 @@ fn plan_dir(
             // 源(本地)存在
             (true, true) => {
                 if b.is_none()
-                    || b.map(|e| !matches!(e.kind, EntryKind::Dir))
+                    || b.map(|e| !matches!(e.kind, EntryKind::Dir) || e.tombstone.is_some())
                         .unwrap_or(false)
                 {
-                    plan.immediate_baseline.push(upsert_cur(rel, l, r, None));
-                } else if b.map(|e| e.tombstone.is_some()).unwrap_or(false) {
-                    plan.immediate_baseline.push(upsert_cur(rel, l, r, None));
+                    plan.immediate_baseline.push(upsert_dir(rel, l, r, None));
                 }
             }
             (true, false) => {
@@ -451,7 +473,7 @@ fn plan_dir(
             // 源(远端)存在
             (true, true) => {
                 if b.is_none() || b.map(|e| e.tombstone.is_some()).unwrap_or(false) {
-                    plan.immediate_baseline.push(upsert_cur(rel, l, r, None));
+                    plan.immediate_baseline.push(upsert_dir(rel, l, r, None));
                 }
             }
             (false, true) => {
@@ -1228,9 +1250,6 @@ mod tests {
     #[test]
     fn l2r_extra_target_policy() {
         let mut t = task(SyncMode::LocalToRemote);
-        let mut b_absent = maps(None, Some(f(5, T)), None).1;
-        let remote = std::mem::take(&mut b_absent);
-        let _ = remote;
         // 远端多余、本地无、无基线
         t.on_local_delete = DeletePolicy::Keep;
         let p = plan_of(&t, None, Some(f(5, T)), None);
@@ -1264,7 +1283,7 @@ mod tests {
         let t = task(SyncMode::TwoWay);
         let mut bm = BTreeMap::new();
         let mut lm = BTreeMap::new();
-        let mut rm = BTreeMap::new();
+        let rm = BTreeMap::new();
         let d = RelPath::new("dir").unwrap();
         lm.insert(d.clone(), Snapshot::dir(T));
         let plan = build_plan(
@@ -1301,7 +1320,7 @@ mod tests {
         let t = task(SyncMode::TwoWay);
         let mut bm = BTreeMap::new();
         let mut lm = BTreeMap::new();
-        let mut rm = BTreeMap::new();
+        let rm = BTreeMap::new();
         let d = RelPath::new("dir").unwrap();
         let child = RelPath::new("dir/x.txt").unwrap();
         lm.insert(d.clone(), Snapshot::dir(T));

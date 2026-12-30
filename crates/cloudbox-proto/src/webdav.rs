@@ -455,10 +455,8 @@ impl RemoteFs for WebDavFs {
         }
         let text = resp.text().await.map_err(map_reqwest_err)?;
         let metas = parse_multistatus(&text)?;
-        Ok(metas.into_iter().find(|m| &m.path == path).or_else(|| {
-            // 有些服务器对目录返回带尾斜杠的 href，已归一化为同路径；仍找不到则取第一个
-            None
-        }))
+        // 有些服务器对目录返回带尾斜杠的 href，已归一化为同路径
+        Ok(metas.into_iter().find(|m| &m.path == path))
     }
 
     async fn list(&self, path: &RemotePath) -> ProtoResult<Vec<RemoteMeta>> {

@@ -4,11 +4,14 @@
 
 pub mod clock;
 pub mod domain;
+pub mod dto;
 pub mod engine;
 pub mod error;
 pub mod events;
+pub mod proto_factory;
 pub mod quota;
 pub mod secrets;
+pub mod service;
 pub mod store;
 pub mod throttle;
 pub mod trash;

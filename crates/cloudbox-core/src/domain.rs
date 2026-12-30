@@ -34,18 +34,19 @@ macro_rules! string_enum {
     };
 }
 
+#[allow(clippy::derivable_impls)]
+impl Default for Protocol {
+    fn default() -> Self {
+        Protocol::Webdav
+    }
+}
+
 string_enum!(Protocol {
     Webdav => "webdav",
     Ftp => "ftp",
     Ftps => "ftps",
     Sftp => "sftp",
 });
-
-impl Default for Protocol {
-    fn default() -> Self {
-        Protocol::Webdav
-    }
-}
 
 string_enum!(SyncMode {
     TwoWay => "two_way",
@@ -433,6 +434,7 @@ pub enum Schedule {
     Daily { time: String },
 }
 
+#[allow(clippy::derivable_impls)]
 impl Default for Schedule {
     fn default() -> Self {
         Schedule::Manual

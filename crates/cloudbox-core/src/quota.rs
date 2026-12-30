@@ -1,7 +1,7 @@
 //! 流量配额：全局 / 账户 / 任务三维度每日额度，预扣-回滚记账，日切计算。
 
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -44,13 +44,18 @@ pub struct Reservation {
     pub allowed: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QuotaParams {
+    tz: Tz,
+    tz_name: String,
+    reset_hour: u32,
+}
+
 #[derive(Clone)]
 pub struct QuotaManager {
     store: Arc<Store>,
     clock: Arc<dyn Clock>,
-    tz: Tz,
-    tz_name: String,
-    reset_hour: u32,
+    params: Arc<RwLock<QuotaParams>>,
 }
 
 /// 解析时区名（空/非法时使用系统时区，再退回 UTC）。
@@ -75,28 +80,48 @@ impl QuotaManager {
         Self {
             store,
             clock,
-            tz,
-            tz_name: effective_name,
-            reset_hour: reset_hour.min(23),
+            params: Arc::new(RwLock::new(QuotaParams {
+                tz,
+                tz_name: effective_name,
+                reset_hour: reset_hour.min(23),
+            })),
         }
     }
 
-    pub fn tz(&self) -> Tz {
-        self.tz
+    fn params(&self) -> QuotaParams {
+        self.params
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
-    pub fn tz_name(&self) -> &str {
-        &self.tz_name
+    /// 修改时区 / 重置小时（设置变更后立即生效）。
+    pub fn reconfigure(&self, tz_name: &str, reset_hour: u32) {
+        let (tz, effective_name) = resolve_tz(tz_name);
+        *self.params.write().unwrap_or_else(|e| e.into_inner()) = QuotaParams {
+            tz,
+            tz_name: effective_name,
+            reset_hour: reset_hour.min(23),
+        };
+    }
+
+    pub fn tz(&self) -> Tz {
+        self.params().tz
+    }
+
+    pub fn tz_name(&self) -> String {
+        self.params().tz_name
     }
 
     pub fn reset_hour(&self) -> u32 {
-        self.reset_hour
+        self.params().reset_hour
     }
 
     /// `day_key = (now(tz) - reset_hour 小时) 的 YYYY-MM-DD`。
     pub fn day_key_at(&self, now_ms: i64) -> String {
+        let p = self.params();
         let utc = DateTime::<Utc>::from_timestamp_millis(now_ms).unwrap_or_default();
-        let local = utc.with_timezone(&self.tz) - Duration::hours(self.reset_hour as i64);
+        let local = utc.with_timezone(&p.tz) - Duration::hours(p.reset_hour as i64);
         local.format("%Y-%m-%d").to_string()
     }
 
@@ -189,10 +214,11 @@ impl QuotaManager {
                 s.scope_id.clone(),
             )
         });
+        let p = self.params();
         Ok(QuotaStatus {
             day_key,
-            tz: self.tz_name.clone(),
-            reset_hour: self.reset_hour,
+            tz: p.tz_name,
+            reset_hour: p.reset_hour,
             scopes,
         })
     }

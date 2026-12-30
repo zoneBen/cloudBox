@@ -30,3 +30,9 @@ walkdir = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+cloudbox-proto = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

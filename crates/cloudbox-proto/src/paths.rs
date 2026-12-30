@@ -225,7 +225,7 @@ impl RemotePath {
         if idx == 0 {
             Some(RemotePath::root())
         } else {
-            Some(RemotePath(format!("{}", &self.0[..idx])))
+            Some(RemotePath(self.0[..idx].to_string()))
         }
     }
 

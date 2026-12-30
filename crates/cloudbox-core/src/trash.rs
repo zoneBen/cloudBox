@@ -33,6 +33,7 @@ pub fn restored_file_name(name: &str, ts: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn trash_meta_json(
     trash_id: &str,
     task_id: &str,

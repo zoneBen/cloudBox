@@ -175,10 +175,6 @@ impl FakeRemoteFs {
             .map(|(k, _)| k.clone())
             .collect()
     }
-
-    fn next_mtime(st: &FakeState) -> i64 {
-        st.clock_ms
-    }
 }
 
 #[async_trait]

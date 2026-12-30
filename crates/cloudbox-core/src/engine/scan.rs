@@ -312,7 +312,8 @@ pub async fn scan_remote(
     while let Some(dir) = queue.pop_front() {
         let items = match remote.list(&dir).await {
             Ok(items) => items,
-            Err(cloudbox_proto::ProtoError::NotFound(_)) if &dir != base => continue,
+            // 目录不存在（含任务远端根尚未创建）按空目录处理
+            Err(cloudbox_proto::ProtoError::NotFound(_)) => continue,
             Err(e) => return Err(e.into()),
         };
         for meta in items {

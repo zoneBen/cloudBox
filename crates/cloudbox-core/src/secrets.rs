@@ -214,7 +214,7 @@ mod tests {
     fn key_file_created_with_roundtrip() {
         let dir = std::env::temp_dir().join(format!("cb-key-test-{}", uuid::Uuid::now_v7()));
         let (k1, _src1) = load_or_create_master_key(&dir).unwrap();
-        let (k2, src2) = load_or_create_master_key(&dir).unwrap();
+        let (k2, _src2) = load_or_create_master_key(&dir).unwrap();
         assert_eq!(k1, k2);
         #[cfg(not(windows))]
         {

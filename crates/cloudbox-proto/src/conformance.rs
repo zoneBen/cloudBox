@@ -221,16 +221,20 @@ mod tests {
 
     #[tokio::test]
     async fn fake_passes_conformance_streaming() {
-        let mut caps = Capabilities::default();
-        caps.upload_resume = UploadResume::None;
+        let caps = Capabilities {
+            upload_resume: UploadResume::None,
+            ..Capabilities::default()
+        };
         let fs = FakeRemoteFs::with_capabilities(caps);
         run_conformance(&fs, "/cb-conformance").await;
     }
 
     #[tokio::test]
     async fn fake_streaming_rejects_truncated_upload() {
-        let mut caps = Capabilities::default();
-        caps.upload_resume = UploadResume::None;
+        let caps = Capabilities {
+            upload_resume: UploadResume::None,
+            ..Capabilities::default()
+        };
         let fs = FakeRemoteFs::with_capabilities(caps);
         let tmp = p("/tmp.part");
         let stream: ByteStream = Box::pin(futures::stream::once(async {

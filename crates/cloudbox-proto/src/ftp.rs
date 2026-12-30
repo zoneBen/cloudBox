@@ -127,7 +127,10 @@ impl FtpFs {
                     .map_err(map_ftp_err)?;
                 let mut roots = rustls::RootCertStore::empty();
                 roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                let tls_cfg = rustls::ClientConfig::builder()
+                let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+                let tls_cfg = rustls::ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()
+                    .map_err(|e| ProtoError::Protocol(format!("TLS 配置失败: {e}")))?
                     .with_root_certificates(roots)
                     .with_no_client_auth();
                 let connector = futures_rustls::TlsConnector::from(Arc::new(tls_cfg));

@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::domain::{Direction, QuotaScope};
-use crate::error::Result;
 use crate::store::Store;
 
 const MIN_CAPACITY: u64 = 64 * 1024;

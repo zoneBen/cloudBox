@@ -171,6 +171,14 @@ impl Store {
         Ok(())
     }
 
+    pub fn set_run_stats(&self, id: &str, stats: &RunStats) -> Result<()> {
+        self.lock().execute(
+            "UPDATE sync_runs SET stats_json=?2 WHERE id=?1",
+            params![id, serde_json::to_string(stats)?],
+        )?;
+        Ok(())
+    }
+
     pub fn set_run_auto_resume(&self, id: &str, auto_resume: bool) -> Result<()> {
         self.lock().execute(
             "UPDATE sync_runs SET auto_resume=?2 WHERE id=?1",
@@ -213,7 +221,7 @@ impl Store {
     pub fn list_actions(&self, run_id: &str) -> Result<Vec<Action>> {
         let conn = self.lock();
         let mut stmt = conn.prepare(
-            "SELECT id, run_id, seq, rel_path, kind, state, bytes_total, detail_json, bytes_done, error, updated_at
+            "SELECT id, run_id, rel_path, kind, state, seq, bytes_total, detail_json, bytes_done, error, updated_at
              FROM sync_actions WHERE run_id=?1 ORDER BY seq ASC",
         )?;
         let rows = stmt.query_map(params![run_id], row_to_action)?;
