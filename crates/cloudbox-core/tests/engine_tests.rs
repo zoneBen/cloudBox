@@ -1116,20 +1116,17 @@ async fn watch_schedule_triggers_on_local_changes_only() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // 等待运行结束并检查触发来源
-    let mut run = None;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
+    let run1 = loop {
         let st = h.svc.task_status(&t.id).unwrap();
         if st.run.is_none() {
             if let Some(last) = st.last_run {
-                run = Some(last);
-                break;
+                break last;
             }
         }
         assert!(tokio::time::Instant::now() < deadline);
         tokio::time::sleep(Duration::from_millis(30)).await;
-    }
-    let run1 = run.unwrap();
+    };
     assert_eq!(run1.trigger, Trigger::Watch, "触发来源应为 watch");
     assert_eq!(run1.state, RunState::Completed);
     let runs_count = || h.svc.runs_list(&t.id, 50).unwrap().len();
