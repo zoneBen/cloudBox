@@ -31,7 +31,7 @@ fn init_tracing(
 ) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::prelude::*;
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level.to_string()));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(level));
     let stdout_layer = tracing_subscriber::fmt::layer().with_target(false);
     if std::fs::create_dir_all(logs_dir).is_ok() {
         let (nb, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(

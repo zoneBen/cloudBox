@@ -13,7 +13,6 @@ use cloudbox_core::domain::Account;
 use cloudbox_core::proto_factory::RemoteFactory;
 use cloudbox_core::service::{AppService, ServiceConfig};
 use cloudbox_proto::fake::FakeRemoteFs;
-use cloudbox_proto::model::Capabilities;
 use cloudbox_proto::traits::RemoteFs;
 use cloudbox_server::app::build_router;
 use http_body_util::BodyExt;
@@ -34,9 +33,7 @@ impl FakeFactory {
     }
     fn remote(&self, account_id: &str) -> FakeRemoteFs {
         let mut map = self.remotes.lock().unwrap();
-        map.entry(account_id.to_string())
-            .or_insert_with(FakeRemoteFs::new)
-            .clone()
+        map.entry(account_id.to_string()).or_default().clone()
     }
 }
 
@@ -55,7 +52,6 @@ impl RemoteFactory for FakeFactory {
 
 struct ApiHarness {
     app: axum::Router,
-    svc: Arc<AppService>,
     factory: Arc<FakeFactory>,
     dir: PathBuf,
     token: String,
@@ -100,7 +96,6 @@ async fn harness(token: &str) -> ApiHarness {
     let app = build_router(svc.clone(), token.to_string());
     ApiHarness {
         app,
-        svc,
         factory,
         dir,
         token: token.to_string(),
