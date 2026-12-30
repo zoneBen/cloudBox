@@ -138,12 +138,10 @@ jobs:
             rpm: x86_64
             platform: linux/amd64
             image: centos:7
-            nfpm_arch: x86_64
           - rust: aarch64-unknown-linux-gnu
             rpm: aarch64
             platform: linux/arm64/v8
-            image: arm64v8/centos:7
-            nfpm_arch: arm64
+            image: arm64v8/alpine:3.20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -154,22 +152,16 @@ jobs:
           path: web/dist
       - uses: docker/setup-qemu-action@v3
         if: matrix.rpm == 'aarch64'
-      - name: Build rpm in centos:7 (glibc 2.17 baseline)
+      - name: Build x86_64 in centos:7 (glibc 2.17 baseline)
+        if: matrix.rpm == 'x86_64'
         env:
-          TARGET: ${{ matrix.rust }}
-          RPM_ARCH: ${{ matrix.rpm }}
           PLATFORM: ${{ matrix.platform }}
           IMAGE: ${{ matrix.image }}
-          NFPM_ARCH: ${{ matrix.nfpm_arch }}
-          VERSION: ${{ needs.meta.outputs.version }}
-          NFPM_VERSION: ${{ env.NFPM_VERSION }}
         run: |
-          docker run --rm --platform "$PLATFORM" \
-            -v "$PWD":/src -w /src \
-            -e TARGET -e RPM_ARCH -e VERSION -e NFPM_ARCH -e NFPM_VERSION \
-            "$IMAGE" bash -c '
-              set -euxo pipefail
-              # CentOS 7 已 EOL，切换到 vault 归档源
+          rm -rf dist
+          mkdir -p dist/bin
+          docker run --rm --platform "$PLATFORM"             -v "$PWD":/src -w /src             -e PLATFORM "$IMAGE" sh -c '
+              set -eux
               sed -i -e "s|^mirrorlist=|#mirrorlist=|g" -e "s|^# *baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|g" /etc/yum.repos.d/CentOS-*.repo
               yum install -y -q curl ca-certificates git gcc gcc-c++ make
               yum install -y -q centos-release-scl || true
@@ -180,16 +172,39 @@ jobs:
               curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
               . "$HOME/.cargo/env"
               git config --global --add safe.directory /src
-              # 容器与目标架构一致（x86_64 容器 / arm64 容器），直接原生构建，避免命中仓库 .cargo/config.toml 的交叉 linker 配置
-              # 仓库 .cargo/config.toml 为交叉编译设置了 aarch64 linker；在 arm64 容器内原生构建改用 gcc
-              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=gcc
               cargo build --release --locked --bin cloudbox-server
-              mkdir -p dist/bin
-              cp "target/release/cloudbox-server" dist/bin/cloudbox-server
-              curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_${NFPM_ARCH}.tar.gz" | tar -xz -C /usr/local/bin nfpm
-              sed -e "s/@@ARCH@@/${RPM_ARCH}/g" -e "s/@@VERSION@@/${VERSION}/g" packaging/nfpm/rpm.yaml > /tmp/nfpm-rpm.yaml
-              nfpm package -f /tmp/nfpm-rpm.yaml -p rpm -t "dist/cloudbox-${VERSION}-1.el7.${RPM_ARCH}.rpm"
+              cp target/release/cloudbox-server dist/bin/cloudbox-server
             '
+          sudo chown -R "$(id -u):$(id -g)" dist || true
+      - name: Build aarch64 in alpine (static musl, runs on CentOS 7+)
+        if: matrix.rpm == 'aarch64'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          rm -rf dist
+          mkdir -p dist/bin
+          docker run --rm --platform "$PLATFORM"             -v "$PWD":/src -w /src             -e PLATFORM "$IMAGE" sh -c '
+              set -eux
+              apk add --no-cache bash curl ca-certificates build-base linux-headers perl cmake git
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+              . "$HOME/.cargo/env"
+              git config --global --add safe.directory /src
+              # 原生 aarch64 musl 目标：静态链接，不依赖 glibc，可在 CentOS 7+ aarch64 运行
+              cargo build --release --locked --bin cloudbox-server
+              cp target/release/cloudbox-server dist/bin/cloudbox-server
+            '
+          sudo chown -R "$(id -u):$(id -g)" dist || true
+      - name: Package rpm with nFPM (host)
+        env:
+          RPM_ARCH: ${{ matrix.rpm }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          NFPM_VERSION: ${{ env.NFPM_VERSION }}
+        run: |
+          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/nfpm_${NFPM_VERSION#v}_Linux_x86_64.tar.gz" | tar -xz -C /tmp nfpm
+          chmod +x /tmp/nfpm
+          sed -e "s/@@ARCH@@/${RPM_ARCH}/g" -e "s/@@VERSION@@/${VERSION}/g" packaging/nfpm/rpm.yaml > nfpm-rpm.yaml
+          /tmp/nfpm package -f nfpm-rpm.yaml -p rpm -t "dist/cloudbox-${VERSION}-1.el7.${RPM_ARCH}.rpm"
       - uses: actions/upload-artifact@v4
         with:
           name: rpm-${{ matrix.rpm }}
