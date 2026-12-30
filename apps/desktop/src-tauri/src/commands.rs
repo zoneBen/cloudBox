@@ -2,13 +2,13 @@
 
 use cloudbox_core::domain::{
     AccountInput, AccountUpdate, AdjustmentInput, ConflictResolution, DailyUsage, QuotaScope,
-    QuotaStatus, RateLimit, RateLimitInput, RestoreConflict, SettingsDto,
-    SettingsPatch, TaskInput, TaskUpdate, TrashSide,
+    QuotaStatus, RateLimit, RateLimitInput, RestoreConflict, SettingsDto, SettingsPatch, TaskInput,
+    TaskUpdate, TrashSide,
 };
 use cloudbox_core::dto::{
     AccountDto, ActionDto, AdjustmentDto, ConflictDto, ConflictResolveInput, ProbeResult,
-    PurgeSummaryDto, QuotaLimitInput, RestoreInput, RestoreResultDto, ResumeOpts, RunDto, ScanPreviewDto,
-    TaskDto, TaskStatusDto, TrashEntryDto,
+    PurgeSummaryDto, QuotaLimitInput, RestoreInput, RestoreResultDto, ResumeOpts, RunDto,
+    ScanPreviewDto, TaskDto, TaskStatusDto, TrashEntryDto,
 };
 use cloudbox_core::error::CoreError;
 use serde::Serialize;
@@ -98,11 +98,7 @@ pub async fn task_create(state: State<'_, AppState>, input: TaskInput) -> R<Task
 }
 
 #[tauri::command]
-pub async fn task_update(
-    state: State<'_, AppState>,
-    id: String,
-    input: TaskUpdate,
-) -> R<TaskDto> {
+pub async fn task_update(state: State<'_, AppState>, id: String, input: TaskUpdate) -> R<TaskDto> {
     Ok(state.svc.task_update(&id, input).await?)
 }
 
@@ -191,17 +187,14 @@ pub fn trash_list(
     state_filter: Option<String>,
 ) -> R<Vec<TrashEntryDto>> {
     let side = match side.as_deref() {
-        Some(s) if !s.is_empty() => Some(
-            TrashSide::parse(s)
-                .ok_or_else(|| bad_input(format!("无效的 side: {s}")))?,
-        ),
+        Some(s) if !s.is_empty() => {
+            Some(TrashSide::parse(s).ok_or_else(|| bad_input(format!("无效的 side: {s}")))?)
+        }
         _ => None,
     };
-    Ok(state.svc.trash_list(
-        task_id.as_deref(),
-        side,
-        state_filter.as_deref(),
-    )?)
+    Ok(state
+        .svc
+        .trash_list(task_id.as_deref(), side, state_filter.as_deref())?)
 }
 
 #[tauri::command]
@@ -245,7 +238,8 @@ pub fn quota_usage(
 ) -> R<Vec<DailyUsage>> {
     let scope = match scope_type.as_deref() {
         Some(s) if !s.is_empty() => {
-            let st = QuotaScope::parse(s).ok_or_else(|| bad_input(format!("无效的 scope_type: {s}")))?;
+            let st =
+                QuotaScope::parse(s).ok_or_else(|| bad_input(format!("无效的 scope_type: {s}")))?;
             Some((st, scope_id.unwrap_or_default()))
         }
         _ => None,

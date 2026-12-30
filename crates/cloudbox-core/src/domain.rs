@@ -267,7 +267,7 @@ impl Default for FtpOptions {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpOptions {
     /// `strict` | `accept_new`
@@ -281,6 +281,16 @@ pub struct SftpOptions {
 
 fn default_host_key_policy() -> String {
     "strict".to_string()
+}
+
+impl Default for SftpOptions {
+    fn default() -> Self {
+        Self {
+            host_key_policy: default_host_key_policy(),
+            known_hosts_path: None,
+            key_path: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
