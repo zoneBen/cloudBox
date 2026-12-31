@@ -8,10 +8,11 @@ Windows 用 Rust + Tauri v2 桌面端；Linux 用 Rust 无头服务 + 内嵌 Web
 
 - 架构：**同一核心，两种外壳**。Linux 端管理本机同步任务（非中心调度多客户端）。外壳只做协议翻译，禁止业务逻辑。
 - 账户 = 远端存储凭证（协议、主机、端口、用户名、密码/密钥、根路径、选项）；无管理端用户体系。`cloudbox-server` 监听非回环地址时必须配置 `api_token` 否则拒绝启动。
-- 流量限制：**全局 / 账户 / 任务** 三个维度都可设置每日额度，同时生效取最严；**上传 + 下载合计**计数。
+- 流量限制：**全局 / 账户 / 任务** 三个作用域都可设置每日额度，同时生效取最严；每个作用域支持 **总流量（上行+下行）/ 上行 / 下行** 三个独立可空限额（v0.1.3，一次性调整只作用于总流量）；上行与下行流量都记账、总流量按合计校验。
 - 删除策略：可配置 `keep | delete | trash`（默认 `trash`），并有回收站（可恢复、按天数和容量清理）。
 - 同步模式：`two_way`、`local_to_remote`、`remote_to_local`。执行计划：`manual`、`interval`、`daily`、`watch`（实时监听本地变化，notify + 10 秒防抖，触发来源 `Trigger::Watch`）。
 - UI 风格：清爽风（浅灰底、白卡片、蓝主色、三栏布局），遵循 `docs/09-UI设计规范.md` 的设计令牌。
+- 桌面端：Windows 托盘常驻（关闭/最小化隐藏到托盘，左键恢复、右键退出），设置页提供“开机自启”开关（tauri-plugin-autostart）；应用图标为云朵。
 - 打包发布：GitHub Actions，tag `v*` 自动触发 + `workflow_dispatch` 手动触发，8 类制品（deb×3、rpm×2、tar.gz×2、Windows exe×1），见 `docs/11-打包与发布.md`。
 
 ## 工作区与分层（硬性）
@@ -52,6 +53,8 @@ docs/                    # 设计文档
 - 进度事件：每 500ms 聚合推送；所有 Run 状态、动作、检查点必须持久化以支持崩溃恢复。
 
 ## 配额与流量（硬性口径）
+
+- `quota_limits` 每作用域有 `daily_limit_bytes`（总流量）、`upload_limit_bytes`（上行）、`download_limit_bytes`（下行），任一 `NULL` 即该维度不限；预扣时同时校验总流量与当前方向限额；耗尽 `details.dimension = total|upload|download`。
 
 - 计量 = **文件内容负载字节**（远端写入/读取的数据流）；不统计控制流量、本地 IO、哈希、服务器端 rename/move（含移入远端回收站）。
 - 记账采用**预扣-回滚**：`reserve(want)` 在事务内同时给 global/account/task 三维度加账（`traffic_usage` 按 `day_key+scope+direction`）；`want = min(256KiB, 文件剩余, 各启用维度剩余)`；失败 `rollback`。崩溃最多多计在途分块，不允许少计。
@@ -101,7 +104,7 @@ docs/                    # 设计文档
 - Conventional Commits（`feat:` `fix:` `refactor:` `docs:` `test:` `chore:` `ci:` `perf:`），不加署名尾注。
 - 修改领域枚举、决策矩阵、配额口径、API 契约、目录布局或打包规范时，必须同步更新 `docs/` 与本文件。
 
-## 实现现状与高频命令（v0.1.2）
+## 实现现状与高频命令（v0.1.3）
 
 - 代码已落地：`cloudbox-proto`（Fake/WebDAV/FTP/FTPS/SFTP + 契约测试）、`cloudbox-core`（领域/存储/引擎/配额/回收站/调度/AppService + 单测与端到端集成测试）、`cloudbox-server`（axum API + SSE + 内嵌前端 + 鉴权 + API 测试）、`web/`（React+TS 六页面，`pnpm build` 通过）、`apps/desktop/src-tauri`（Tauri v2 薄命令层，`cargo check` 通过）、`packaging/` 与 `.github/workflows/{ci,release}.yml`。
 - 与设计文档的已知偏差与简化（WebDAV Digest、FTPS implicit、verify_content 远端哈希、单 Run 串行执行、冲突 resolve 语义、预演不落库、仅配置额度时记账等）统一记录在 `docs/12-实现说明与偏差.md`，修改相关逻辑时同步更新该文档。

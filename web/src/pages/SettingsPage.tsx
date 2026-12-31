@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Save } from "lucide-react";
+import { KeyRound, Power, Save } from "lucide-react";
 import type { CloudboxClient } from "../api";
 import { getStoredToken, setStoredToken } from "../api/http";
 import { useToast } from "../components/toast";
@@ -23,6 +23,21 @@ export default function SettingsPage({ client }: { client: CloudboxClient }) {
   const settingsQ = useQuery({ queryKey: ["settings"], queryFn: () => client.settingsGet() });
   const [form, setForm] = useState<SForm | null>(null);
   const [token, setToken] = useState(getStoredToken());
+
+  const autostartQ = useQuery({
+    queryKey: ["autostart"],
+    queryFn: () => client.autostartGet(),
+    enabled: client.kind === "tauri",
+    retry: false,
+  });
+  const autostartMut = useMutation({
+    mutationFn: (enabled: boolean) => client.autostartSet(enabled),
+    onSuccess: (enabled) => {
+      qc.setQueryData(["autostart"], enabled);
+      toast.success(enabled ? "已开启开机自启" : "已关闭开机自启");
+    },
+    onError: (e) => toast.error(errorText(e)),
+  });
 
   useEffect(() => {
     const s = settingsQ.data;
@@ -121,6 +136,31 @@ export default function SettingsPage({ client }: { client: CloudboxClient }) {
           </>
         )}
       </div>
+
+      {client.kind === "tauri" && (
+        <div className="card">
+          <div className="card-title">
+            <span>桌面端行为</span>
+          </div>
+          <div className="row" style={{ marginBottom: "var(--sp-3)" }}>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={autostartQ.data === true}
+                disabled={autostartMut.isPending || autostartQ.isLoading}
+                onChange={(e) => autostartMut.mutate(e.target.checked)}
+              />
+              <Power size={15} />
+              开机自动启动 cloudBox
+            </label>
+            <div className="spacer" />
+            <span className="faint">{autostartQ.data ? "已开启" : "未开启"}</span>
+          </div>
+          <div className="faint">
+            关闭或最小化主窗口时，cloudBox 会隐藏到系统托盘（任务栏托盘区的云朵图标）继续在后台监听与同步；左键单击托盘图标可重新显示窗口，右键菜单可选择「退出 cloudBox」。
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="card-title">

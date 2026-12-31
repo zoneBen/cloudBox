@@ -652,6 +652,8 @@ async fn quota_pause_then_next_day_resume_resumable() {
             scope_type: QuotaScope::Task,
             scope_id: t.id.clone(),
             daily_limit_bytes: Some(300_000),
+            upload_limit_bytes: None,
+            download_limit_bytes: None,
         })
         .unwrap();
 
@@ -711,6 +713,8 @@ async fn quota_pause_non_resumable_restarts_and_counts_again() {
             scope_type: QuotaScope::Task,
             scope_id: t.id.clone(),
             daily_limit_bytes: Some(300_000),
+            upload_limit_bytes: None,
+            download_limit_bytes: None,
         })
         .unwrap();
 
@@ -723,6 +727,8 @@ async fn quota_pause_non_resumable_restarts_and_counts_again() {
             scope_type: QuotaScope::Task,
             scope_id: t.id.clone(),
             daily_limit_bytes: Some(1_000_000),
+            upload_limit_bytes: None,
+            download_limit_bytes: None,
         })
         .unwrap();
     h.clock.set(T0 + 24 * 3600 * 1000);
@@ -756,6 +762,8 @@ async fn quota_blocks_download_too_and_global_account_scopes() {
             scope_type: QuotaScope::Account,
             scope_id: h.account_id.clone(),
             daily_limit_bytes: Some(250_000),
+            upload_limit_bytes: None,
+            download_limit_bytes: None,
         })
         .unwrap();
     let run = h.run(&t.id).await;
@@ -983,6 +991,8 @@ async fn task_busy_while_paused_and_structure_lock() {
             scope_type: QuotaScope::Task,
             scope_id: t.id.clone(),
             daily_limit_bytes: Some(100_000),
+            upload_limit_bytes: None,
+            download_limit_bytes: None,
         })
         .unwrap();
     let run = h.run(&t.id).await;

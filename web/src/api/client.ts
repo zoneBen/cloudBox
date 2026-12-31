@@ -91,6 +91,10 @@ export interface CloudboxClient {
   settingsGet(): Promise<SettingsDto>;
   settingsUpdate(patch: SettingsPatch): Promise<SettingsDto>;
 
+  /** 仅桌面端：开机自启（读取 / 设置） */
+  autostartGet(): Promise<boolean>;
+  autostartSet(enabled: boolean): Promise<boolean>;
+
   subscribe(onEvent: (ev: CloudboxEvent) => void): Unsubscribe;
 }
 

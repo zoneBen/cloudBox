@@ -21,6 +21,8 @@ pub struct QuotaExhausted {
     pub scope_type: QuotaScope,
     pub scope_id: String,
     pub day_key: String,
+    /// `total`（总流量）| `upload`（上行）| `download`（下行）
+    pub dimension: String,
 }
 
 impl QuotaExhausted {
@@ -29,6 +31,7 @@ impl QuotaExhausted {
             "scope_type": self.scope_type.as_str(),
             "scope_id": self.scope_id,
             "day_key": self.day_key,
+            "dimension": self.dimension,
         })
     }
 
@@ -152,10 +155,12 @@ impl QuotaManager {
             ReserveResult::Exhausted {
                 scope_type,
                 scope_id,
+                dimension,
             } => Err(QuotaExhausted {
                 scope_type,
                 scope_id,
                 day_key,
+                dimension,
             }
             .into()),
         }
@@ -190,18 +195,27 @@ impl QuotaManager {
             let adjusted =
                 self.store
                     .quota_adjustments_sum(&day_key, limit.scope_type, &limit.scope_id)?;
-            let effective = (limit.daily_limit_bytes as i64 + adjusted).max(0) as u64;
             let used = up + down;
-            let remaining = effective.saturating_sub(used);
+            // 一次性调整只作用于“总流量”限额
+            let remaining = limit.daily_limit_bytes.map(|l| {
+                let effective = (l as i64 + adjusted).max(0) as u64;
+                effective.saturating_sub(used)
+            });
+            let upload_remaining = limit.upload_limit_bytes.map(|l| l.saturating_sub(up));
+            let download_remaining = limit.download_limit_bytes.map(|l| l.saturating_sub(down));
             scopes.push(QuotaScopeStatus {
                 scope_type: limit.scope_type,
                 scope_id: limit.scope_id,
                 limit: limit.daily_limit_bytes,
+                upload_limit: limit.upload_limit_bytes,
+                download_limit: limit.download_limit_bytes,
                 adjusted,
                 used_upload: up,
                 used_download: down,
                 used,
                 remaining,
+                upload_remaining,
+                download_remaining,
             });
         }
         scopes.sort_by_key(|s| {
@@ -223,29 +237,40 @@ impl QuotaManager {
         })
     }
 
+    /// 设置/修改某作用域的每日额度：总流量、上行、下行三个维度各自独立（None = 不限）。
+    /// 三者都为 None 时删除该作用域的限制。
     pub fn set_limit(
         &self,
         scope: QuotaScope,
         scope_id: &str,
         daily_limit_bytes: Option<u64>,
+        upload_limit_bytes: Option<u64>,
+        download_limit_bytes: Option<u64>,
     ) -> Result<()> {
         if scope == QuotaScope::Global {
             scope_id_check(scope_id)?;
         } else if scope_id.trim().is_empty() {
             return Err(CoreError::validation("该维度必须指定 scope_id"));
         }
-        if let Some(limit) = daily_limit_bytes {
-            if limit == 0 {
-                return Err(CoreError::validation(
-                    "每日额度必须大于 0；取消限制请传 null",
-                ));
+        for (name, v) in [
+            ("总流量", daily_limit_bytes),
+            ("上行", upload_limit_bytes),
+            ("下行", download_limit_bytes),
+        ] {
+            if let Some(limit) = v {
+                if limit == 0 {
+                    return Err(CoreError::validation(format!(
+                        "{name}每日额度必须大于 0；取消该维度限制请传 null"
+                    )));
+                }
             }
         }
         self.store.set_quota_limit(
             scope,
             scope_id,
             daily_limit_bytes,
-            daily_limit_bytes.is_some(),
+            upload_limit_bytes,
+            download_limit_bytes,
         )
     }
 
@@ -360,9 +385,12 @@ mod tests {
     #[test]
     fn reserve_respects_three_scopes_and_takes_strictest() {
         let (q, _) = mgr(T0, "UTC", 0);
-        q.set_limit(QuotaScope::Global, "", Some(1000)).unwrap();
-        q.set_limit(QuotaScope::Account, "acc", Some(600)).unwrap();
-        q.set_limit(QuotaScope::Task, "task", Some(2000)).unwrap();
+        q.set_limit(QuotaScope::Global, "", Some(1000), None, None)
+            .unwrap();
+        q.set_limit(QuotaScope::Account, "acc", Some(600), None, None)
+            .unwrap();
+        q.set_limit(QuotaScope::Task, "task", Some(2000), None, None)
+            .unwrap();
 
         let r1 = q.reserve("task", "acc", Direction::Upload, 400).unwrap();
         assert_eq!(r1.allowed, 400);
@@ -385,7 +413,8 @@ mod tests {
     #[test]
     fn reserve_counts_upload_and_download_together() {
         let (q, _) = mgr(T0, "UTC", 0);
-        q.set_limit(QuotaScope::Account, "acc", Some(1000)).unwrap();
+        q.set_limit(QuotaScope::Account, "acc", Some(1000), None, None)
+            .unwrap();
         q.reserve("t", "acc", Direction::Upload, 600).unwrap();
         let r = q.reserve("t", "acc", Direction::Download, 500).unwrap();
         assert_eq!(r.allowed, 400);
@@ -404,7 +433,8 @@ mod tests {
     #[test]
     fn rollback_restores_quota() {
         let (q, _) = mgr(T0, "UTC", 0);
-        q.set_limit(QuotaScope::Account, "acc", Some(500)).unwrap();
+        q.set_limit(QuotaScope::Account, "acc", Some(500), None, None)
+            .unwrap();
         let (q, _): (QuotaManager, _) = (q, ());
         let r = q.reserve("t", "acc", Direction::Upload, 300).unwrap();
         q.rollback("t", "acc", Direction::Upload, &r, 300).unwrap();
@@ -428,7 +458,8 @@ mod tests {
     #[test]
     fn adjustments_change_effective_limit() {
         let (q, _) = mgr(T0, "UTC", 0);
-        q.set_limit(QuotaScope::Task, "t", Some(1000)).unwrap();
+        q.set_limit(QuotaScope::Task, "t", Some(1000), None, None)
+            .unwrap();
         let adj = q
             .adjust(&AdjustmentInput {
                 day_key: None,
@@ -457,7 +488,7 @@ mod tests {
     #[test]
     fn usage_history_aggregates_per_day() {
         let (q, clock) = mgr(T0, "UTC", 0);
-        q.set_limit(QuotaScope::Account, "acc", Some(1_000_000))
+        q.set_limit(QuotaScope::Account, "acc", Some(1_000_000), None, None)
             .unwrap();
         q.reserve("t", "acc", Direction::Upload, 100).unwrap();
         q.reserve("t", "acc", Direction::Download, 50).unwrap();
@@ -474,11 +505,100 @@ mod tests {
     }
 
     #[test]
+    fn direction_limits_independent_and_total_combines() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        // 仅设置上行 300、下行 500（不设总流量限额）
+        q.set_limit(QuotaScope::Account, "acc", None, Some(300), Some(500))
+            .unwrap();
+        let r = q.reserve("t", "acc", Direction::Upload, 250).unwrap();
+        assert_eq!(r.allowed, 250);
+        // 上行仅剩 50：预扣被截断到 50
+        let r = q.reserve("t", "acc", Direction::Upload, 100).unwrap();
+        assert_eq!(r.allowed, 50);
+        let err = q.reserve("t", "acc", Direction::Upload, 1).unwrap_err();
+        assert!(err.is(codes::QUOTA_EXHAUSTED));
+        assert_eq!(err.details["dimension"], "upload");
+        // 上行耗尽不影响下行
+        let r = q.reserve("t", "acc", Direction::Download, 800).unwrap();
+        assert_eq!(r.allowed, 500);
+        let err = q.reserve("t", "acc", Direction::Download, 1).unwrap_err();
+        assert_eq!(err.details["dimension"], "download");
+        let st = q.status().unwrap();
+        let s = &st.scopes[0];
+        assert_eq!(s.upload_limit, Some(300));
+        assert_eq!(s.download_limit, Some(500));
+        assert_eq!(s.limit, None);
+        assert_eq!(s.upload_remaining, Some(0));
+        assert_eq!(s.download_remaining, Some(0));
+        assert_eq!(s.remaining, None);
+        assert_eq!((s.used_upload, s.used_download), (300, 500));
+    }
+
+    #[test]
+    fn total_limit_combines_with_direction_limit() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Account, "acc", Some(1000), Some(600), None)
+            .unwrap();
+        let r = q.reserve("t", "acc", Direction::Upload, 600).unwrap();
+        assert_eq!(r.allowed, 600);
+        // 上行限额已满，即使总流量还剩 400 也拒绝上行
+        let err = q.reserve("t", "acc", Direction::Upload, 10).unwrap_err();
+        assert_eq!(err.details["dimension"], "upload");
+        // 下行只受总流量约束：还剩 400
+        let r = q.reserve("t", "acc", Direction::Download, 500).unwrap();
+        assert_eq!(r.allowed, 400);
+        let err = q.reserve("t", "acc", Direction::Download, 1).unwrap_err();
+        assert_eq!(err.details["dimension"], "total");
+        let st = q.status().unwrap();
+        assert_eq!(st.scopes[0].remaining, Some(0));
+        assert_eq!(st.scopes[0].upload_remaining, Some(0));
+    }
+
+    #[test]
+    fn limit_can_be_modified_to_any_combination_or_cleared() {
+        let (q, _) = mgr(T0, "UTC", 0);
+        q.set_limit(QuotaScope::Account, "acc", Some(1000), None, None)
+            .unwrap();
+        // 修改为 上行 200 + 下行 100，取消总流量限额
+        q.set_limit(QuotaScope::Account, "acc", None, Some(200), Some(100))
+            .unwrap();
+        let l = q
+            .store
+            .get_quota_limit(QuotaScope::Account, "acc")
+            .unwrap()
+            .unwrap();
+        assert_eq!(l.daily_limit_bytes, None);
+        assert_eq!(l.upload_limit_bytes, Some(200));
+        assert_eq!(l.download_limit_bytes, Some(100));
+        // 三个维度都为 None -> 删除该行（不限）
+        q.set_limit(QuotaScope::Account, "acc", None, None, None)
+            .unwrap();
+        assert!(q
+            .store
+            .get_quota_limit(QuotaScope::Account, "acc")
+            .unwrap()
+            .is_none());
+        // 非法值校验
+        assert!(q
+            .set_limit(QuotaScope::Account, "acc", None, Some(0), None)
+            .is_err());
+        assert!(q
+            .set_limit(QuotaScope::Account, "acc", None, None, Some(0))
+            .is_err());
+    }
+
+    #[test]
     fn invalid_inputs_rejected() {
         let (q, _) = mgr(T0, "UTC", 0);
-        assert!(q.set_limit(QuotaScope::Account, "", Some(1)).is_err());
-        assert!(q.set_limit(QuotaScope::Global, "x", Some(1)).is_err());
-        assert!(q.set_limit(QuotaScope::Global, "", Some(0)).is_err());
+        assert!(q
+            .set_limit(QuotaScope::Account, "", Some(1), None, None)
+            .is_err());
+        assert!(q
+            .set_limit(QuotaScope::Global, "x", Some(1), None, None)
+            .is_err());
+        assert!(q
+            .set_limit(QuotaScope::Global, "", Some(0), None, None)
+            .is_err());
         assert!(q
             .adjust(&AdjustmentInput {
                 day_key: Some("bad".into()),

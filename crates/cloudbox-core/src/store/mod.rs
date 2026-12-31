@@ -19,6 +19,10 @@ mod trash;
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("migrations/0001_init.sql")),
     (2, include_str!("migrations/0002_watch_trigger.sql")),
+    (
+        3,
+        include_str!("migrations/0003_quota_direction_limits.sql"),
+    ),
 ];
 
 pub struct Store {
@@ -101,7 +105,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, 2);
+            assert_eq!(v, 3);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -135,7 +139,7 @@ mod tests {
                     r.get(0)
                 })
                 .unwrap();
-            assert_eq!(v, 2);
+            assert_eq!(v, 3);
             let n: i64 = conn
                 .query_row("SELECT COUNT(*) FROM sync_runs", [], |r| r.get(0))
                 .unwrap();

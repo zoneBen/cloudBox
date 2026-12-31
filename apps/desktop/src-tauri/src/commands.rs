@@ -280,3 +280,25 @@ pub fn settings_get(state: State<'_, AppState>) -> R<SettingsDto> {
 pub fn settings_update(state: State<'_, AppState>, patch: SettingsPatch) -> R<SettingsDto> {
     Ok(state.svc.settings_update(patch)?)
 }
+
+// ---------------------------------------------------------------------------
+// 桌面端：开机自启（tauri-plugin-autostart）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn autostart_get(app: tauri::AppHandle) -> R<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| bad_input(format!("读取开机自启状态失败: {e}")))
+}
+
+#[tauri::command]
+pub fn autostart_set(app: tauri::AppHandle, enabled: bool) -> R<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    let mgr = app.autolaunch();
+    let res = if enabled { mgr.enable() } else { mgr.disable() };
+    res.map_err(|e| bad_input(format!("设置开机自启失败: {e}")))?;
+    mgr.is_enabled()
+        .map_err(|e| bad_input(format!("读取开机自启状态失败: {e}")))
+}

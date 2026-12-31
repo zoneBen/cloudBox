@@ -354,6 +354,13 @@ pub struct QuotaLimitInput {
     pub scope_type: QuotaScope,
     #[serde(default)]
     pub scope_id: String,
-    /// `null` 表示取消额度限制
+    /// 总流量（上行 + 下行）每日限额；`null`/省略 = 不限
+    #[serde(default)]
     pub daily_limit_bytes: Option<u64>,
+    /// 上行每日限额；`null`/省略 = 不限
+    #[serde(default)]
+    pub upload_limit_bytes: Option<u64>,
+    /// 下行每日限额；`null`/省略 = 不限
+    #[serde(default)]
+    pub download_limit_bytes: Option<u64>,
 }

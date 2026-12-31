@@ -123,9 +123,17 @@ impl From<serde_json::Error> for CoreError {
 
 impl From<QuotaExhausted> for CoreError {
     fn from(q: QuotaExhausted) -> Self {
+        let dim = match q.dimension.as_str() {
+            "upload" => "上行",
+            "download" => "下行",
+            _ => "总流量",
+        };
         Self::new(
             codes::QUOTA_EXHAUSTED,
-            format!("今日流量额度已用完（{}），请等待次日自动恢复", q.scope_type),
+            format!(
+                "今日{}流量额度已用完（{}），请等待次日自动恢复",
+                dim, q.scope_type
+            ),
         )
         .with_details(q.to_value())
     }

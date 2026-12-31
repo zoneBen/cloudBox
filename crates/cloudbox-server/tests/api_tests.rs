@@ -546,6 +546,92 @@ async fn quota_limits_and_settings_api() {
 }
 
 #[tokio::test]
+async fn quota_direction_limits_and_modification_api() {
+    let h = harness("").await;
+    let account_id = create_account(&h, "acc").await;
+    // 设置账户：总流量 1GB、上行 512MB、下行 256MB
+    let (status, body) = h
+        .call(
+            Method::PUT,
+            "/api/v1/quota/limits",
+            Some(json!({
+                "scopeType": "account",
+                "scopeId": account_id,
+                "dailyLimitBytes": 1073741824u64,
+                "uploadLimitBytes": 536870912u64,
+                "downloadLimitBytes": 268435456u64
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, qs) = h.call(Method::GET, "/api/v1/quota/status", None).await;
+    let s = &qs["data"]["scopes"][0];
+    assert_eq!(s["limit"], 1073741824u64);
+    assert_eq!(s["uploadLimit"], 536870912u64);
+    assert_eq!(s["downloadLimit"], 268435456u64);
+    assert_eq!(s["remaining"], 1073741824u64);
+    assert_eq!(s["uploadRemaining"], 536870912u64);
+    assert_eq!(s["downloadRemaining"], 268435456u64);
+
+    // 修改：取消总流量限额，改为 上行 100MB + 下行 50MB
+    let (status, body) = h
+        .call(
+            Method::PUT,
+            "/api/v1/quota/limits",
+            Some(json!({
+                "scopeType": "account",
+                "scopeId": account_id,
+                "dailyLimitBytes": null,
+                "uploadLimitBytes": 104857600u64,
+                "downloadLimitBytes": 52428800u64
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, qs) = h.call(Method::GET, "/api/v1/quota/status", None).await;
+    let s = &qs["data"]["scopes"][0];
+    assert!(s["limit"].is_null());
+    assert_eq!(s["uploadLimit"], 104857600u64);
+    assert_eq!(s["downloadLimit"], 52428800u64);
+    assert!(s["remaining"].is_null());
+    assert_eq!(s["uploadRemaining"], 104857600u64);
+
+    // 三个维度全部为空 -> 删除该作用域的限制
+    let (status, _) = h
+        .call(
+            Method::PUT,
+            "/api/v1/quota/limits",
+            Some(json!({
+                "scopeType": "account",
+                "scopeId": account_id,
+                "dailyLimitBytes": null
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, qs) = h.call(Method::GET, "/api/v1/quota/status", None).await;
+    assert_eq!(qs["data"]["scopes"].as_array().unwrap().len(), 0);
+
+    // 不存在的账户 -> 404；0 值 -> 422
+    let (status, _) = h
+        .call(
+            Method::PUT,
+            "/api/v1/quota/limits",
+            Some(json!({ "scopeType": "account", "scopeId": "missing", "uploadLimitBytes": 100 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = h
+        .call(
+            Method::PUT,
+            "/api/v1/quota/limits",
+            Some(json!({ "scopeType": "global", "uploadLimitBytes": 0 })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn conflict_and_resolve_api() {
     let h = harness("").await;
     let account_id = create_account(&h, "acc").await;

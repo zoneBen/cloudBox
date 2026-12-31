@@ -102,6 +102,9 @@ export class TauriClient implements CloudboxClient {
   settingsGet = () => cmd<SettingsDto>("settings_get");
   settingsUpdate = (patch: SettingsPatch) => cmd<SettingsDto>("settings_update", { patch });
 
+  autostartGet = () => cmd<boolean>("autostart_get");
+  autostartSet = (enabled: boolean) => cmd<boolean>("autostart_set", { enabled });
+
   subscribe(onEvent: (ev: CloudboxEvent) => void): Unsubscribe {
     let unlisten: (() => void) | null = null;
     let disposed = false;

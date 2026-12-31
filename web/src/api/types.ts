@@ -272,12 +272,20 @@ export interface PurgeSummaryDto {
 export interface QuotaScopeStatus {
   scopeType: QuotaScope;
   scopeId: string;
-  limit: number;
+  /** 总流量（上行+下行）限额；null = 不限 */
+  limit: number | null;
+  /** 上行限额；null = 不限 */
+  uploadLimit: number | null;
+  /** 下行限额；null = 不限 */
+  downloadLimit: number | null;
   adjusted: number;
   usedUpload: number;
   usedDownload: number;
   used: number;
-  remaining: number;
+  /** 总流量剩余；null = 未设总流量限额 */
+  remaining: number | null;
+  uploadRemaining: number | null;
+  downloadRemaining: number | null;
 }
 export interface QuotaStatusDto {
   dayKey: string;
@@ -304,7 +312,12 @@ export interface QuotaAdjustmentDto {
 export interface QuotaLimitInput {
   scopeType: QuotaScope;
   scopeId: string;
+  /** 总流量（上行+下行）限额；null = 不限 */
   dailyLimitBytes: number | null;
+  /** 上行限额；null = 不限 */
+  uploadLimitBytes: number | null;
+  /** 下行限额；null = 不限 */
+  downloadLimitBytes: number | null;
 }
 export interface AdjustmentInput {
   dayKey?: string | null;

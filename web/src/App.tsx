@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
-  ArrowLeftRight,
+  Cloud,
   Gauge,
   History,
   RefreshCw,
@@ -74,7 +74,7 @@ function Shell({ client, qc }: { client: CloudboxClient; qc: QueryClient }) {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">
-            <ArrowLeftRight size={15} />
+            <Cloud size={16} fill="currentColor" strokeWidth={2.2} />
           </span>
           cloudBox
         </div>

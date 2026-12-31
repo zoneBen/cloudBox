@@ -171,6 +171,13 @@ export class HttpClient implements CloudboxClient {
   settingsUpdate = (patch: SettingsPatch) =>
     request<SettingsDto>("PUT", "/settings", patch);
 
+  autostartGet = (): Promise<boolean> => {
+    throw new ApiError("UNSUPPORTED", "开机自启仅桌面端支持（Linux 服务端由 systemd 管理）");
+  };
+  autostartSet = (_enabled: boolean): Promise<boolean> => {
+    throw new ApiError("UNSUPPORTED", "开机自启仅桌面端支持（Linux 服务端由 systemd 管理）");
+  };
+
   subscribe(onEvent: (ev: CloudboxEvent) => void): Unsubscribe {
     const token = getStoredToken();
     const url = `${BASE}/events${token ? `?token=${encodeURIComponent(token)}` : ""}`;

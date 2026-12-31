@@ -1432,8 +1432,25 @@ impl AppService {
     }
 
     pub fn quota_set_limit(&self, input: QuotaLimitInput) -> Result<()> {
-        self.quota
-            .set_limit(input.scope_type, &input.scope_id, input.daily_limit_bytes)
+        if input.scope_type == QuotaScope::Account
+            && !input.scope_id.trim().is_empty()
+            && self.store.get_account(&input.scope_id)?.is_none()
+        {
+            return Err(CoreError::not_found("account", &input.scope_id));
+        }
+        if input.scope_type == QuotaScope::Task
+            && !input.scope_id.trim().is_empty()
+            && self.store.get_task(&input.scope_id)?.is_none()
+        {
+            return Err(CoreError::not_found("task", &input.scope_id));
+        }
+        self.quota.set_limit(
+            input.scope_type,
+            &input.scope_id,
+            input.daily_limit_bytes,
+            input.upload_limit_bytes,
+            input.download_limit_bytes,
+        )
     }
 
     pub fn quota_adjust(&self, input: AdjustmentInput) -> Result<AdjustmentDto> {

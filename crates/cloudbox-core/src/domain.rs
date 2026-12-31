@@ -685,7 +685,12 @@ pub struct TrashEntry {
 pub struct QuotaLimit {
     pub scope_type: QuotaScope,
     pub scope_id: String,
-    pub daily_limit_bytes: u64,
+    /// 总流量（上行 + 下行）每日限额；None = 不限
+    pub daily_limit_bytes: Option<u64>,
+    /// 上行（上传）每日限额；None = 不限
+    pub upload_limit_bytes: Option<u64>,
+    /// 下行（下载）每日限额；None = 不限
+    pub download_limit_bytes: Option<u64>,
     pub enabled: bool,
 }
 
@@ -694,12 +699,22 @@ pub struct QuotaLimit {
 pub struct QuotaScopeStatus {
     pub scope_type: QuotaScope,
     pub scope_id: String,
-    pub limit: u64,
+    /// 总流量限额（None = 不限）
+    pub limit: Option<u64>,
+    /// 上行限额（None = 不限）
+    pub upload_limit: Option<u64>,
+    /// 下行限额（None = 不限）
+    pub download_limit: Option<u64>,
     pub adjusted: i64,
     pub used_upload: u64,
     pub used_download: u64,
     pub used: u64,
-    pub remaining: u64,
+    /// 总流量剩余（None = 未设总限额）
+    pub remaining: Option<u64>,
+    /// 上行剩余（None = 未设上行限额）
+    pub upload_remaining: Option<u64>,
+    /// 下行剩余（None = 未设下行限额）
+    pub download_remaining: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
